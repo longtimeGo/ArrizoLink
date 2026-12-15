@@ -1,0 +1,48 @@
+# ArrizoLink
+
+ArrizoLink 是一套独立开发的 Android 手机与车载 Android 车机无线互联系统，面向**奇瑞艾瑞泽8（2024款卓越版，原厂 Android 10 车机）**与 **iQOO Z11 Turbo 安卓手机**，用于实现高德地图导航投屏、音频播放及车机反向触控等车载互联体验。
+
+> 本项目作为普通第三方 Android 应用独立运行，不修改原厂系统，不影响原厂 CarPlay、HiCar、蓝牙及车辆原厂功能。
+
+---
+
+## 项目模块规划
+
+- `mobile`（`com.arrizolink.mobile`）：手机端 APK，负责设备发现、连接管理、屏幕采集与 H.264 编码、音频采集、接收车机触控事件（经用户授权的无障碍服务）与前台服务管理。
+- `headunit`（`com.arrizolink.headunit`）：车机端 APK，负责无线通信、H.264 视频接收与 `MediaCodec + SurfaceView` 解码显示、车机触摸事件采集、音频播放、车载适配 UI 及诊断信息展示。
+- `protocol`（按需建立）：仅在双端出现实际共享协议代码时建立的公共模块。
+
+---
+
+## 当前进度
+
+- **当前阶段**：P00（工作空间检查、开发约束与项目规划）已完成。
+- **代码状态**：尚未初始化 Gradle 工程与业务代码，等待用户下达 **P01（工程初始化及设备能力检测）** 指令后开始实施。
+
+---
+
+## 本地开发环境检查结果（已验证）
+
+| 检查项 | 实际状态 |
+| :--- | :--- |
+| 操作系统 | Windows 10.0.26300 |
+| 工作空间 | `f:\Gemini\arrizo` |
+| Git | `git version 2.53.0.windows.2` |
+| JDK | Oracle JDK `21.0.12`（`JAVA_HOME=F:\Develop_tools\Java\jdk-21.0.12`） |
+| Android Studio | 已安装于 `F:\Develop_tools\android-studio`（含 JBR） |
+| Android SDK | `E:\Sdk`（已安装 Platforms：`android-26`、`android-35`、`android-36`、`android-37.0`；Build-Tools：`35.0.0`、`36.0.0`、`37.0.0`） |
+| ADB | `E:\Sdk\platform-tools\adb.exe`（ADB 1.0.41 / 37.0.1-15733141；当前未连接设备） |
+| 环境变量提示 | `ANDROID_HOME`、`ANDROID_SDK_ROOT` 及 `adb` 尚未加入系统环境变量；后续工程将通过 `local.properties` 指定 `sdk.dir`，实机命令可直接调用 `E:\Sdk\platform-tools\adb.exe` |
+| 本地 Gradle / AGP 缓存 | Gradle Wrapper 缓存：`9.6.0`、`9.9.0`；AGP 缓存：`9.4.1`、`9.5.2`、`9.5.3`；Kotlin 缓存：`2.2.10`、`2.4.10` |
+
+---
+
+## 项目文档索引
+
+- [开发规则与约束（GEMINI.md）](GEMINI.md)
+- [系统架构设计（docs/ARCHITECTURE.md）](docs/ARCHITECTURE.md)
+- [设备档案与能力清单（docs/DEVICE_PROFILE.md）](docs/DEVICE_PROFILE.md)
+- [通信协议设计（docs/PROTOCOL.md）](docs/PROTOCOL.md)
+- [分阶段开发计划（docs/DEVELOPMENT_PLAN.md）](docs/DEVELOPMENT_PLAN.md)
+- [测试与实机验证记录（docs/TEST_RECORDS.md）](docs/TEST_RECORDS.md)
+- [已知问题与风险跟踪（docs/KNOWN_ISSUES.md）](docs/KNOWN_ISSUES.md)

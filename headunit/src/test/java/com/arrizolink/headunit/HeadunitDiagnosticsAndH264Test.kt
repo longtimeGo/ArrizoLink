@@ -106,8 +106,9 @@ class HeadunitDiagnosticsAndH264Test {
                     frameRateRange = "1..60",
                     bitrateRange = "1..20000000 bps",
                     profilesAndLevels = listOf("P1/L512"),
-                    colorFormats = listOf("Surface(0x7f000789)"),
-                    supportsSurface = true,
+                    colorFormats = listOf("YUV420Flexible", "YUV420SemiPlanar"),
+                    supportsSurfaceInput = null,
+                    surfaceCapabilityNote = "解码器通过 configure(Surface) 输出（不以 COLOR_FormatSurface 判定，需以实测渲染为准）",
                     declarations = listOf(
                         ResolutionDeclaration("1280x720", 1280, 720, true, true)
                     )

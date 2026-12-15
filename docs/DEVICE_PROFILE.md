@@ -1,78 +1,84 @@
 # ArrizoLink 设备档案与能力清单（DEVICE_PROFILE.md）
 
-> 严格区分**已验证信息**、**历史记录**、**推测信息**与**待验证信息**。不得将未实测的推测或历史记录直接当作当前已验证事实。
+> 严格区分**已验证信息**、**历史记录**、**推测信息**与**待验证信息**，并明确区分编解码器**系统声明支持（Declared）**与**实机运行验证通过（Runtime Verified）**。不得编造未实测数据。
 
 ---
 
 ## 1. 车机端：奇瑞艾瑞泽8（2024款卓越版）
 
-### 1.1 已验证信息（Verified）
+### 1.1 已验证信息（Verified，来源：P01 实机导出报告 `arrizolink_headunit_report_20261215_210349.json` / `.txt`、`headunit_cpu.txt`、`headunit_meminfo.txt`、`headunit_package.txt` 及用户实机记录）
 
 - **车型**：奇瑞艾瑞泽8 2024款卓越版（原厂深度定制 Android 车机）
-- **操作系统**：Android 10（API Level 29）
-- **CPU 架构与核心**：ARM64，双核 Cortex-A55；CPU 平台标识 `x9`；支持 ABI：`arm64-v8a`、`armeabi-v7a`、`armeabi`
-- **RAM 容量**：约 3 GB（P01 实机确认）
-- **GPU 与图形接口**：PowerVR Rogue GM9226，OpenGL ES 3.2（P01 实机确认）
-- **屏幕与窗口实测**：
-  - 逻辑分辨率：`1920×720`（比例 8:3）、显示密度 `160dpi`、方向 `Landscape`、UI Mode `Car`、Display ID `0`
-  - **实际应用窗口尺寸**：`1533×720`（P01 实机确认，证实原厂系统栏/侧边区域占用约 387px 宽度，第三方应用不可假设 1920px 全宽可用）
-- **H.264 硬件解码实测（P01 已实机验证）**：
-  - 硬件解码器 `OMX.vpu.video_decoder.avc` 创建、配置、启动、停止及资源释放均成功并有完整日志。
-  - 本地 H.264 测试码流 **45/45 帧**成功解码并渲染至 `SurfaceView`，画面正常显示动态彩条及帧号。
-  - 已推翻此前因 `dumpsys media.codec` 未找到服务而产生的“可能不支持 MediaCodec”顾虑。
-- **基础硬件与连接能力**：支持触摸、Wi-Fi、蓝牙；系统声明支持 Wi-Fi Direct、Wi-Fi Passpoint
-- **原厂互联状态**：原厂无线 Apple CarPlay 实机验证正常；原厂预装华为 HiCar
-- **调试、安装与基础交互**：
-  - 已成功进入工程模式并开启 ADB 调试，无需 Root 即可安装与启动第三方 APK
-  - `ArrizoLink 车机端`（`com.arrizolink.headunit`）已实机安装并成功启动
-  - 车机触摸检测及返回原厂桌面操作已实机执行
-  - 第三方 APK 不一定自动显示在原厂 Launcher 桌面中
-- **车机软件/硬件版本信息**：
-  - SOC 软件版本：`S03-1901R-241224`
-  - MCU 版本：`4501260047160`
-  - ECU 应用软件版本：`02.03.00`
-  - ECU 硬件版本：`1.1.0`
-  - ECU 零件号：`703000576AA`
-  - Bootloader 版本：`47.1.6.0`
-  - 供应商代码：`9ED`
-- **已知原厂系统包名**：
-  - `com.chery.launcher`（Activity：`com.chery.appmenu.activity.AppMenuActivity`，APK：`/system/priv-app/M1EDVDLauncher/M1EDVDLauncher.apk`）
-  - `com.chery.vehicle`、`com.chery.settings`、`com.chery.semidrivelab`
-  - `com.yfve.engineeringmode`
-  - `com.yfve.t19c.projection.carplay.service`、`com.yfve.t19c.projection.devicemanager`
-  - `com.huawei.hicar`、`com.huawei.dmsdpdevice`、`com.huawei.nearby`
-  - `com.android.car`
-- **已观察到的媒体系统服务**：存在 `media_projection`、`media_router`、`media_session`、`media.player`、`media.extractor`、`media.resource_manager`
+- **操作系统**：Android `10`（API Level `29`）
+- **设备与板级标识**：
+  - `Build.MANUFACTURER`：`SEMIDRIVE`
+  - `Build.MODEL`：`x9 for arm64`
+  - `Build.HARDWARE`：`x9e_ref`
+  - `Build.BOARD`：`chery_m1e`
+  - 支持 ABI：`arm64-v8a`、`armeabi-v7a`、`armeabi`
+- **CPU**：系统可见 `2` 个 Cortex-A55 核心（`CPU part 0xd05`，`Runtime.availableProcessors = 2`，`top` 显示 `200%cpu`）
+- **RAM 与应用内存**：
+  - `MemTotal`：`2,962,196 kB`（约 `2.83 GiB` / `3,033,288,704 bytes`）
+  - 实测可用内存：`MemAvailable 1,506,972 kB`（报告记录 `1.54 GB` / `1,653,129,216 bytes`）
+  - 应用 Heap 上限：`192.0 MB`（`201,326,592 bytes`）
+  - `com.arrizolink.headunit` 运行期内存实测（`headunit_meminfo.txt`）：Total PSS `68,729 KB`（约 `67.1 MB`，Java Heap `13.0 MB`，Native Heap `27.0 MB`，Graphics `8.5 MB`，Swap `0 KB`）
+- **存储空间（`/data` 分区）**：总计约 `1.77 GB`（`1,905,340,416 bytes`，`df` 约 `1.7G`），可用约 `1.67 GB`（`1,792,344,064 bytes`，已用约 `76M`）
+- **GPU 与图形接口**：
+  - Vendor：`Imagination Technologies`
+  - Renderer：`PowerVR Rogue GM9226`
+  - OpenGL ES：`OpenGL ES 3.2 build 1.13@5824814`
+- **显示与窗口实测**：
+  - 逻辑分辨率：`1920×720`（比例 8:3）、密度 `160 dpi`（`x1.0`）、方向 `Landscape`、UI Mode `CAR`、夜间模式 `夜间模式`
+  - **实际应用窗口尺寸**：`1533×720`
+  - **实际可用显示区域**：`Rect(287, 0, 1820, 720)`（`1533×720`，左侧 287px、右侧 100px 被原厂系统界面占用）
+  - 实测屏幕刷新率：`50.62 Hz`
+  - 实测 `SurfaceView` 尺寸：`552×284`（检测页内嵌预览区）
+  - 触摸事件检测区已实测捕获坐标与归一化坐标（报告记录：`动作=UP | 坐标=(243.6, 126.1) | 归一化=(0.420, 0.678) | 触点数=1 | 累计=10`）
+- **无线与后台服务实测**：
+  - 系统特性声明支持：**Wi-Fi Direct**、**经典蓝牙**、**BLE**
+  - P01 采集报告时车机 Wi-Fi Client 状态为 `已关闭`、活动网络为 `无活动网络`（同时 P01 未声明 `INTERNET` 权限，导致 `NetworkInterface` 列表为空）
+  - `headunit_cpu.txt` 进程快照观察到系统后台运行 `hostapd`、`dnsmasq`（含 `--dhcp-range=192.168.33.2,192.168.33.254,1h` 等多段）、`mdnsd`、`media.codec (hw/android.hardware.media.omx@1.0-service)`、`media.swcodec`、`CarPlayCommService`、`com.huawei.hicar`
+- **MediaCodecList 编解码器清单（以下为系统声明支持，不等同于实际运行通过）**：
+  - `[video/avc]` **`OMX.vpu.video_decoder.avc`**（硬件加速解码器）：声明 `16..4096 × 16..2304`，`0..960 fps`，最高 `62.5 Mbps`，`P1/P65536/P2/P8/P524288 L8192`；`640×360`、`854×480`、`1280×720`、`1920×1080` 均声明支持尺寸与 30fps
+  - `[video/avc]` `OMX.google.h264.decoder`（软件解码器，Android 10 返回 `isHardwareAccelerated=false, isSoftwareOnly=false`）：声明 `2..4080 × 2..4080`
+  - `[video/avc]` **`OMX.vpu.video_encoder.avc`**（硬件加速编码器）：声明 `96..4096 × 16..2304`，`1..120 fps`，最高 `40 Mbps`，支持 `Surface` 输入
+  - `[video/avc]` `OMX.google.h264.encoder`（软件编码器）：声明 `16..2048 × 16..2048`
+  - `[video/hevc]` 仅存在 `OMX.google.hevc.decoder`（软件解码器），**无 HEVC 硬件解码器** -> 确认后续投屏视频编码必须坚持使用 **H.264（`video/avc`）**
+- **本地 H.264 视频解码实测（实际运行验证结果）**：
+  - **硬解优先模式（`preferHardware=true`）**：解码器 `OMX.vpu.video_decoder.avc`（`hw=true`），素材 `640×360`，渲染 `45/45` 帧，耗时 `2912ms`，`success=true`
+  - **默认解码模式（`preferHardware=false`）**：解码器 `OMX.vpu.video_decoder.avc`（`hw=true`），素材 `640×360`（由本机 `OMX.vpu.video_encoder.avc` 自生成），渲染 `45/45` 帧，耗时 `2882ms`（报告导出时重测为 `2799ms`），`success=true`
+  - 两种模式均完整验证了 `MediaCodec` 创建、配置、启动、解码渲染到 `SurfaceView`（可见动态彩条与帧号）、正常停止与资源释放
+  - **重要边界声明**：上述本地 640×360 短序列实测**不能证明**车机具备 720p 或 1080p 持续 30FPS 实时网络解码能力，该能力需在 P03 实机压测验证
+- **应用安装、启动与交互验证**：
+  - `com.arrizolink.headunit`（`0.1.0-p01`，`minSdk=29`，`targetSdk=36`）安装与启动成功，冷启动耗时 `2414ms`
+  - 车机日间与夜间主题均已有正常渲染截图
+  - 返回原厂桌面操作已有日志记录
+  - 权限与组件核查（`headunit_package.txt`）：仅请求并授予 `ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE` 及 AndroidX 签名权限，仅 `.MainActivity` 暴露为 `MAIN/LAUNCHER`
+- **车机软件/硬件版本信息（已有记录）**：
+  - SOC 软件版本：`S03-1901R-241224`；MCU：`4501260047160`；ECU 应用：`02.03.00`；ECU 硬件：`1.1.0`；ECU 零件号：`703000576AA`；Bootloader：`47.1.6.0`；供应商代码：`9ED`
 
-### 1.2 历史记录（仅供参考，必须重新检测）
+### 1.2 历史记录（仅供参考，进入 P02 需重新实测）
 
-- **网络接口记录**：曾出现 `wlan0`、`wlan1`、`eth0`
-- **Wi-Fi 频段记录**：存在 2.4GHz、5GHz 相关记录
-- **疑似车机热点信息**：曾记录疑似热点名称 `艾瑞泽8-000001`，候选热点 IP `192.168.33.1`
-- **历史 Activity 窗口信息**：`mBounds=Rect(0, 0 - 1920, 720)`、`mAppBounds=Rect(287, 0 - 2111, 720)`、`w1724dp`、`h720dp`、`160dpi`、`land`、`car`、`night`（P01 实测第三方应用实际窗口为 `1533×720`）
-- **媒体服务查询现象**：`dumpsys media.codec` 返回 `Can't find service: media.codec`（P01 已实测证实 `MediaCodec` 硬解 `OMX.vpu.video_decoder.avc` 正常可用）
+- **网络接口记录**：曾出现 `wlan0`、`wlan1`、`eth0`；存在 2.4GHz / 5GHz 相关记录
+- **疑似车机热点信息**：曾记录疑似热点名称 `艾瑞泽8-000001`，候选热点 IP `192.168.33.1`（`headunit_cpu.txt` 见 `hostapd` 与 `dnsmasq` 含 `192.168.33.2~254` 网段，但实际可用热点 SSID、网关 IP、端口防火墙与客户端隔离策略仍须在 P02 实测验证）
 
 ### 1.3 推测信息（Hypotheses，未证实）
 
-- 双无线接口（`wlan0`/`wlan1`）推测可能分别服务于 Wi-Fi Client 与热点/CarPlay/P2P 链路，具体角色需通过车机端完整检测报告及 P02 网络实测确认。
-- 车机实际应用窗口为 `1533×720`，推测剩余约 387px 宽度被原厂侧边栏/快捷栏长期占用，后续 P03 投屏与 P06 UI 布局应以运行时动态窗口尺寸为准。
+- 车机屏幕实测刷新率为 `50.62 Hz`，推测后续 P03 投屏采用 30fps 时序时需注意 `SurfaceView` 呈现节拍与抖动控制。
+- 双无线接口（`wlan0`/`wlan1`）推测可能分别服务于 Wi-Fi Client 与热点/CarPlay/P2P 链路，具体角色与 TCP 可达性须在 P02 实测确认。
 
 ### 1.4 待验证信息（Pending Verification）
 
-- [ ] 车机端完整 JSON/TXT 检测报告（精确 RAM/ROM 容量、Heap 上限、刷新率、具体 `WindowInsets`、`SurfaceView` 尺寸）
-- [ ] `MediaCodecList` 完整编解码器清单（含 `OMX.vpu.video_decoder.avc` 的分辨率/帧率/码率/Profile/Level 声明及 HEVC 支持情况）
-- [ ] 车机端「默认解码实测」结果
-- [ ] 车机端日间/夜间主题切换实机验证结果
-- [ ] 原厂功能回归检查（原厂 CarPlay、蓝牙、车辆设置、空调、倒车影像不受影响）
-- [ ] 车机当前各网络接口（`wlan0`/`wlan1`/`eth0`）的实际 IP、频段、热点开启方式及是否允许手机直连 TCP（P01 报告 / P02 实测）
-- [ ] 车机与手机同一 Wi-Fi 热点或 Wi-Fi Direct 下的实际带宽、RTT 与丢包表现（P02）
+- [ ] 原厂功能兼容性实机检查结果（原厂无线 CarPlay、蓝牙、车辆设置、空调、倒车影像等，以用户另行提供的实机检查结果为准）
+- [ ] 车机开启 Wi-Fi / 热点或连接手机热点时的实际网卡列表、IPv4 地址、频段、TCP 端口可达性、带宽与 RTT（P02）
+- [ ] 车机端 720p / 1080p 持续 30FPS 实时 H.264 网络解码延迟、帧率稳定性及双核 Cortex-A55 负载/发热表现（P03）
 - [ ] 车机端音频焦点（`AudioFocus`）与原厂媒体/导航播报的混音或打断行为（P04）
 
 ---
 
 ## 2. 手机端：iQOO Z11 Turbo
 
-### 2.1 已验证信息（Verified，来源：P01 实机导出 JSON/TXT 报告 `2026-12-15 20:22:12` / `20:52:00`）
+### 2.1 已验证信息（Verified，来源：P01 实机导出报告 `arrizolink_mobile_report_20261215_202718.json` / `205226.txt`）
 
 - **设备型号**：`vivo V2536A`（iQOO Z11 Turbo）
 - **操作系统**：Android `16`（API Level `36`）
@@ -87,25 +93,22 @@
   - 应用可用区域：`1260×2547`（`insets L:0 T:140 R:0 B:63`）
   - 屏幕密度：`560 dpi`（`x3.5`），动态刷新率实测 `90.0 Hz ~ 120.0 Hz`
 - **网络与无线能力**：
-  - Wi-Fi：已开启，实测路由表存在 `wlan0`（`192.168.10.0/24`、默认网关 `192.168.10.1`），下行带宽估算 `234534 kbps`
-  - 系统硬件特性声明：支持 **Wi-Fi Direct**、**经典蓝牙**、**BLE**
-  - **已观察到的 API 36 权限差异**：P01 未声明 `INTERNET` 权限时，`NetworkInterface.getNetworkInterfaces()` 返回空列表（`localIpv4Addresses=[]`、`availableInterfaces=[]`），但 `ConnectivityManager.getLinkProperties()` 仍可获取 `wlan0` 路由信息（P02 引入网络通信权限与 `LinkProperties.linkAddresses` 后可正常获取本机 IPv4）
-- **MediaProjection 支持**：系统提供 `MediaProjectionManager`（API 36），服务可用（P01 不触发授权弹窗）
-- **视频编解码器能力（以下为 `MediaCodecList` 声明支持，尚未在手机端执行实际编码运行测试）**：
-  - `video/avc` 硬件编码器（2 个）：`OMX.qcom.video.encoder.avc`、`c2.qti.avc.encoder` — 声明分辨率 `128..7680 × 128..7680`、帧率 `1..480`、码率最高 `190 Mbps`、支持 `Surface` 输入；`640×360`、`854×480`、`1280×720`、`1920×1080` 均声明支持尺寸与 30fps
+  - Wi-Fi 已开启，`wlan0` 路由 `192.168.10.0/24`、默认网关 `192.168.10.1`，下行带宽估算 `234534 kbps`
+  - 系统声明支持：**Wi-Fi Direct**、**经典蓝牙**、**BLE**
+  - P01 未声明 `INTERNET` 权限时，`NetworkInterface.getNetworkInterfaces()` 返回空列表（P02 将补齐权限与 `LinkProperties.linkAddresses` 读取）
+- **MediaProjection 支持**：系统提供 `MediaProjectionManager`（API 36），服务可用（P01 未触发授权弹窗）
+- **视频编解码器能力（`MediaCodecList` 声明支持，尚未在手机端执行实际编码运行测试）**：
+  - `video/avc` 硬件编码器（2 个）：`OMX.qcom.video.encoder.avc`、`c2.qti.avc.encoder`（`128..7680 × 128..7680`，`1..480 fps`，最高 `190 Mbps`，声明支持 `Surface` 输入及 360p/480p/720p/1080p @ 30fps）
   - `video/avc` 软件编码器（2 个）：`OMX.google.h264.encoder`、`c2.android.avc.encoder`
-  - `video/avc` 硬件解码器（6 个，含 `c2.qti.avc.decoder.low_latency` / `OMX.qcom.video.decoder.avc.low_latency`）与软件解码器（2 个）
-  - `video/hevc` 硬件编码器（5 个，含 `c2.qti.hevc.encoder`、`c2.qti.hevc.encoder.hdr`）、软件编码器（1 个）、硬件解码器（6 个）与软件解码器（2 个）
-- **报告导出验证**：手机端已成功运行并导出有效 JSON 与 TXT 检测报告，检测过程错误数为 `0`。
+  - `video/avc` 硬件解码器（6 个，含 `low_latency`）与软件解码器（2 个）
+  - `video/hevc` 硬件编码器（5 个）、软件编码器（1 个）、硬件解码器（6 个）与软件解码器（2 个）
 
 ### 2.2 待验证信息（Pending Verification）
 
-- [ ] OriginOS 具体版本号（标准 Android API 未暴露，不强行采集）
-- [ ] `c2.qti.avc.encoder` 在 `MediaProjection` + `VirtualDisplay` 链路下的实际低延迟编码表现（P03）
-- [ ] Android 16（API 36）下 `MediaProjection` 授权弹窗行为（整屏 vs 单应用）及前台服务保活表现（P03）
-- [ ] `AccessibilityService` 手势注入（`dispatchGesture`）在高德地图及切后台场景下的实际表现（P04）
-- [ ] `AudioPlaybackCapture` 对主流音乐与导航 App 的实际可捕获范围（P04）
-- [ ] 手机连接车机无外网 Wi-Fi 时，蜂窝数据并发可用性（`NetworkRequest` 绑定，P02）
+- [ ] 手机与车机在局域网直连（车机热点或手机热点）下的 TCP 建连与并发蜂窝上网表现（P02）
+- [ ] `c2.qti.avc.encoder` 结合 `MediaProjection + VirtualDisplay` 的实际编码延迟与稳定性（P03）
+- [ ] Android 16（API 36）下 `MediaProjection` 授权弹窗（整屏 vs 单应用）与前台服务保活表现（P03）
+- [ ] `AccessibilityService` 手势注入（`dispatchGesture`）与 `AudioPlaybackCapture` 实际表现（P04）
 
 ---
 

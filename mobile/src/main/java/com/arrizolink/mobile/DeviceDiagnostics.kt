@@ -49,7 +49,9 @@ data class CodecEntry(
     val bitrateRange: String,
     val profilesAndLevels: List<String>,
     val colorFormats: List<String>,
-    val supportsSurface: Boolean,
+    // 编码器：按 COLOR_FormatSurface 判定 Surface 输入支持；解码器：通过 configure(..., surface, ...) 输出，不以 COLOR_FormatSurface 判定
+    val supportsSurfaceInput: Boolean?,
+    val surfaceCapabilityNote: String,
     val declarations: List<ResolutionDeclaration>
 )
 
@@ -184,7 +186,8 @@ data class DiagnosticReport(
             obj.put("bitrateRange", c.bitrateRange)
             obj.put("profilesAndLevels", JSONArray(c.profilesAndLevels))
             obj.put("colorFormats", JSONArray(c.colorFormats))
-            obj.put("supportsSurface", c.supportsSurface)
+            obj.put("supportsSurfaceInput", c.supportsSurfaceInput ?: JSONObject.NULL)
+            obj.put("surfaceCapabilityNote", c.surfaceCapabilityNote)
             val declArr = JSONArray()
             for (d in c.declarations) {
                 declArr.put(JSONObject().apply {
@@ -257,11 +260,13 @@ data class DiagnosticReport(
                 val accel = when {
                     c.isHardwareAccelerated -> "硬件加速"
                     c.isSoftwareOnly -> "纯软件"
+                    c.name.startsWith("OMX.google.", ignoreCase = true) ||
+                        c.name.startsWith("c2.android.", ignoreCase = true) -> "软件实现(系统未标明 isSoftwareOnly)"
                     else -> "未标明/混合"
                 }
                 sb.appendLine("- [${c.mimeType}] ${c.name} ($role / $accel)")
                 sb.appendLine("  分辨率范围: ${c.widthRange} x ${c.heightRange} | 帧率: ${c.frameRateRange} | 码率: ${c.bitrateRange}")
-                sb.appendLine("  Surface 支持: ${boolText(c.supportsSurface)}")
+                sb.appendLine("  Surface 能力: ${c.surfaceCapabilityNote}")
                 sb.appendLine("  Profile/Level: ${c.profilesAndLevels.take(6).joinToString(", ").ifEmpty { "无" }}")
                 sb.appendLine("  ColorFormat: ${c.colorFormats.take(6).joinToString(", ").ifEmpty { "无" }}")
                 val resText = c.declarations.joinToString(" | ") {
@@ -644,9 +649,19 @@ object DeviceDiagnostics {
                         val bitrateRange = vcaps?.bitrateRange?.let { "${it.lower}..${it.upper} bps" } ?: "未知"
                         val profiles = caps.profileLevels.map { "P${it.profile}/L${it.level}" }.distinct()
                         val colors = caps.colorFormats.map { colorFormatName(it) }.distinct()
-                        val supportsSurface = caps.colorFormats.contains(
+                        val hasSurfaceColorFormat = caps.colorFormats.contains(
                             MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
                         )
+                        val supportsSurfaceInput: Boolean? = if (info.isEncoder) hasSurfaceColorFormat else null
+                        val surfaceNote = if (info.isEncoder) {
+                            if (hasSurfaceColorFormat) {
+                                "支持 Surface 输入 (声明含 COLOR_FormatSurface)"
+                            } else {
+                                "未声明 Surface 输入 (不含 COLOR_FormatSurface)"
+                            }
+                        } else {
+                            "解码器通过 configure(Surface) 输出（不以 COLOR_FormatSurface 判定，需以实测渲染为准）"
+                        }
                         val declarations = targetResolutions.map { (label, w, h) ->
                             val sizeOk = vcaps?.isSizeSupported(w, h) == true
                             val fps30Ok = vcaps?.areSizeAndRateSupported(w, h, 30.0) == true
@@ -665,7 +680,8 @@ object DeviceDiagnostics {
                                 bitrateRange = bitrateRange,
                                 profilesAndLevels = profiles,
                                 colorFormats = colors,
-                                supportsSurface = supportsSurface,
+                                supportsSurfaceInput = supportsSurfaceInput,
+                                surfaceCapabilityNote = surfaceNote,
                                 declarations = declarations
                             )
                         )

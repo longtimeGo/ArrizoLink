@@ -16,7 +16,7 @@ ArrizoLink 是一套独立开发的 Android 手机与车载 Android 车机无线
 
 ## 当前进度
 
-- **当前阶段**：P01（工程初始化及设备能力检测）本地代码实现、构建、单元测试与 Lint 已完成，等待双端实机验证。
+- **当前阶段**：P01（工程初始化及设备能力检测）收尾完成——双端实机报告已回填，车机 `OMX.vpu.video_decoder.avc` 硬解 45/45 帧实测通过，已修复解码器 Surface 能力误判缺陷；待用户确认原厂功能兼容性检查结果后，具备进入 **P02（无线网络连接及双端通信）** 条件。
 - **构建产物**：
   - 手机端 Debug APK：`mobile/build/outputs/apk/debug/mobile-debug.apk`
   - 车机端 Debug APK：`headunit/build/outputs/apk/debug/headunit-debug.apk`

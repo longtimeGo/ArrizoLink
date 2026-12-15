@@ -69,7 +69,8 @@ class DiagnosticReportTest {
                 bitrateRange = "1..60000000 bps",
                 profilesAndLevels = listOf("P8/L4096"),
                 colorFormats = listOf("Surface(0x7f000789)"),
-                supportsSurface = true,
+                supportsSurfaceInput = true,
+                surfaceCapabilityNote = "支持 Surface 输入 (声明含 COLOR_FormatSurface)",
                 declarations = listOf(
                     ResolutionDeclaration("1280x720", 1280, 720, true, true)
                 )

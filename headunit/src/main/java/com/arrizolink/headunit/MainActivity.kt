@@ -1,5 +1,6 @@
 package com.arrizolink.headunit
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -24,6 +25,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import com.arrizolink.protocol.ConnectionState
 import com.arrizolink.protocol.ProtocolConfig
+import com.arrizolink.protocol.WifiBandUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,6 +33,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -93,6 +96,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etHeadunitName: EditText
     private lateinit var etHuDiscoveryPort: EditText
     private lateinit var cbKeepConnOnHome: CheckBox
+
+    private val requestLocationPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        AppLog.info("Perm", "车机位置权限（仅用于读取 Wi-Fi SSID/扫描列表）授权结果: $granted")
+        refreshHeadunitNetwork()
+        runDiagnostics()
+    }
 
     private val createJsonDocLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -375,13 +386,14 @@ class MainActivity : AppCompatActivity() {
                 R.id.rbRate2 -> 2.0
                 R.id.rbRate4 -> 4.0
                 R.id.rbRate8 -> 8.0
-                R.id.rbRate12 -> 12.0
-                R.id.rbRate20 -> 20.0
+                R.id.rbRate10 -> 10.0
+                R.id.rbRate15 -> 15.0
                 else -> 6.0
             }
             val durationSec = when (rgSpeedDuration.checkedRadioButtonId) {
                 R.id.rbDur30 -> 30
                 R.id.rbDur60 -> 60
+                R.id.rbDur300 -> 300
                 else -> 10
             }
             commClient.startSpeedTest(direction, rateMbps, durationSec)
@@ -443,10 +455,36 @@ class MainActivity : AppCompatActivity() {
             pendingSafContent = report.toReadableText()
             createTxtDocLauncher.launch(ReportExporter.buildDefaultFileName("arrizolink_headunit_report", "txt"))
         }
+        findViewById<Button>(R.id.btnHuRequestWifiScanPerm).setOnClickListener {
+            requestLocationPermLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        findViewById<Button>(R.id.btnHuExportWifiJson).setOnClickListener {
+            val snap = latestNetSnapshot ?: HeadunitNetworkHelper.inspect(this)
+            val name = ReportExporter.buildDefaultFileName("arrizolink_headunit_wifi", "json")
+            ReportExporter.saveToAppDirectory(this, name, HeadunitNetworkHelper.buildWifiDiagnosticReportJson(snap))
+                .onSuccess {
+                    tvExportHint.text = "Wi-Fi JSON 已保存: ${it.absolutePath}"
+                    Toast.makeText(this, "Wi-Fi 诊断 JSON 导出成功", Toast.LENGTH_SHORT).show()
+                }
+        }
+        findViewById<Button>(R.id.btnHuExportWifiTxt).setOnClickListener {
+            val snap = latestNetSnapshot ?: HeadunitNetworkHelper.inspect(this)
+            val name = ReportExporter.buildDefaultFileName("arrizolink_headunit_wifi", "txt")
+            ReportExporter.saveToAppDirectory(this, name, HeadunitNetworkHelper.buildWifiDiagnosticReportText(snap))
+                .onSuccess {
+                    tvExportHint.text = "Wi-Fi TXT 已保存: ${it.absolutePath}"
+                    Toast.makeText(this, "Wi-Fi 诊断 TXT 导出成功", Toast.LENGTH_SHORT).show()
+                }
+        }
 
         findViewById<Button>(R.id.btnCopyLogs).setOnClickListener {
             ReportExporter.copyToClipboard(this, "ArrizoLinkHeadunitLogs", AppLog.getAllText())
             Toast.makeText(this, "运行日志已复制", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.btnHuExportLogsTxt).setOnClickListener {
+            val name = ReportExporter.buildDefaultFileName("arrizolink_headunit_event_log", "txt")
+            ReportExporter.saveToAppDirectory(this, name, AppLog.getAllText())
+                .onSuccess { Toast.makeText(this, "连续日志已导出: ${it.name}", Toast.LENGTH_SHORT).show() }
         }
         findViewById<Button>(R.id.btnClearLogs).setOnClickListener { AppLog.clear() }
         findViewById<Button>(R.id.btnThemeDark).setOnClickListener { saveAndApplyTheme(AppCompatDelegate.MODE_NIGHT_YES) }
@@ -460,8 +498,9 @@ class MainActivity : AppCompatActivity() {
             latestNetSnapshot = snap
             val ips = snap.localIpv4List.ifEmpty { listOf("无可用 IPv4") }.joinToString(", ")
             tvHeadunitNetInfo.text = buildString {
-                appendLine("Wi-Fi 状态：${snap.wifiStateText} | 活动接口：${snap.activeNetworkSummary}")
-                append("车机本机 IPv4：$ips")
+                appendLine("阶段一（系统 Wi-Fi）：${snap.wifiStateText} | 5GHz声明=${if (snap.is5GHzSupported) "支持" else "不支持"} | 频段=${WifiBandUtils.formatFreqAndChannel(snap.currentFreqMhz)}")
+                appendLine("当前 SSID：${snap.currentSsid} | RSSI=${snap.currentRssiDbm?.let { "${it}dBm" } ?: "-"} | 链路=${snap.currentLinkSpeedMbps?.let { "${it}Mbps" } ?: "-"}")
+                append("车机本机 IPv4：$ips（默认推荐 2.4GHz 热点以优先保证稳定性）")
             }
         }
     }
@@ -542,10 +581,27 @@ class MainActivity : AppCompatActivity() {
                 appendLine("发送端实测: ${String.format(Locale.US, "%.2f", sp.actualSendMbps)} Mbps | 接收端实测: ${String.format(Locale.US, "%.2f", sp.actualReceiveMbps)} Mbps")
                 appendLine("平均吞吐: ${String.format(Locale.US, "%.2f", sp.avgMbps)} Mbps | 峰值吞吐: ${String.format(Locale.US, "%.2f", sp.peakMbps)} Mbps")
                 appendLine("接收字节: ${sp.receivedBytes} B | 持续时间: ${sp.durationMs} ms")
-                appendLine("序列号异常: ${sp.sequenceAnomalies} | CRC32 完整性错误: ${sp.crcErrors}")
-                appendLine("高负载期间控制通道心跳超时: ${sp.controlHeartbeatTimeoutsDuringTest}")
+                appendLine("Wi-Fi: ${WifiBandUtils.formatFreqAndChannel(sp.wifiFreqMhz)} | RSSI=${sp.wifiRssiDbm?.let { "${it}dBm" } ?: "-"}")
+                appendLine("序列号异常: ${sp.sequenceAnomalies} | CRC32 错误: ${sp.crcErrors} | 并发心跳超时: ${sp.controlHeartbeatTimeoutsDuringTest}")
+                appendLine("异常断开/自动重连: ${sp.abnormalDisconnects} / ${sp.autoReconnects} | PSS: ${String.format(Locale.US, "%.1f", sp.processPssMb)} MB")
+                if (sp.perSecondMbps.isNotEmpty()) {
+                    val sampleStr = sp.perSecondMbps.take(20).joinToString(", ") { String.format(Locale.US, "%.2f", it) }
+                    val suffix = if (sp.perSecondMbps.size > 20) " ... (共${sp.perSecondMbps.size}秒)" else ""
+                    appendLine("每秒吞吐(Mbps): [$sampleStr$suffix]")
+                }
+                if (sp.p03Assessment.isNotBlank()) {
+                    appendLine("P03 网络初步评估: ${sp.p03Assessment}")
+                }
             } else {
                 appendLine("[吞吐量测试] 尚未运行")
+            }
+            val history = commClient.getPerfHistory()
+            if (history.isNotEmpty()) {
+                appendLine()
+                appendLine("[最近 ${history.size} 次测速历史对比（最多保留 20 次）]")
+                history.forEachIndexed { idx, h ->
+                    appendLine("${idx + 1}. ${h.collectedAt} | ${h.wifiBand} | ${h.direction} | 目标${h.targetMbps}M -> 实收${String.format(Locale.US, "%.2f", h.actualReceiveMbps)}M (峰值${String.format(Locale.US, "%.2f", h.peakMbps)}M) | ${h.durationMs / 1000}s | CRC=${h.crcErrors} | HB超时=${h.controlHeartbeatTimeoutsDuringTest}")
+                }
             }
         }
     }
@@ -554,6 +610,8 @@ class MainActivity : AppCompatActivity() {
         val s = latestClientSnapshot
         val memInfo = Debug.MemoryInfo()
         Debug.getMemoryInfo(memInfo)
+        val histArr = JSONArray()
+        commClient.getPerfHistory().forEach { histArr.put(HeadunitCommClient.throughputResultToJson(it)) }
         return JSONObject().apply {
             put("collectedAt", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
             put("deviceRole", "headunit")
@@ -576,6 +634,7 @@ class MainActivity : AppCompatActivity() {
                 })
             }
             s.lastSpeedTestResult?.let { put("speedTest", HeadunitCommClient.throughputResultToJson(it)) }
+            put("history", histArr)
         }.toString(2)
     }
 
@@ -617,8 +676,11 @@ class MainActivity : AppCompatActivity() {
                     lastH264Test = latestH264Result
                 )
             }
+            val netSnap = withContext(Dispatchers.IO) { HeadunitNetworkHelper.inspect(this@MainActivity) }
             latestReport = report
-            tvDiagnosticsReport.text = report.toReadableText()
+            latestNetSnapshot = netSnap
+            tvDiagnosticsReport.text = report.toReadableText() + "\n\n" +
+                HeadunitNetworkHelper.buildWifiDiagnosticReportText(netSnap)
         }
     }
 

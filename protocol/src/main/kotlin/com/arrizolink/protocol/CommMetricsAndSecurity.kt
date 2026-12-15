@@ -135,7 +135,20 @@ data class ThroughputResult(
     val durationMs: Long,
     val completed: Boolean,
     val controlHeartbeatTimeoutsDuringTest: Int = 0,
-    val note: String = ""
+    val note: String = "",
+    val collectedAt: String = "",
+    val wifiBand: String = "未知",
+    val wifiFreqMhz: Int = 0,
+    val wifiChannel: Int? = null,
+    val wifiRssiDbm: Int? = null,
+    val perSecondMbps: List<Double> = emptyList(),
+    val rttAvgMs: Double = 0.0,
+    val rttP95Ms: Double = 0.0,
+    val rttMaxMs: Double = 0.0,
+    val abnormalDisconnects: Int = 0,
+    val autoReconnects: Int = 0,
+    val processPssMb: Double = 0.0,
+    val p03Assessment: String = ""
 )
 
 object ThroughputCalculator {

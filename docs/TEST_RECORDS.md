@@ -102,3 +102,20 @@
   - [x] 双端全链路接入 `connectionId` 阶段日志（`TCP_*` / `TLS_HANDSHAKE_*` / `APPLICATION_HELLO_*` / `PAIR_*`）、TLS 版本/Cipher/指纹/耗时日志及完整异常堆栈日志。
   - [x] 新增真实本地 ECDSA P-256 TLS Client/Server 集成测试 `TlsIntegrationTest`（3/3 通过），总计 **17/17** 自动化测试全部通过，双端 Debug APK 与 Lint 均通过。
 - **待实机复测确认**：上述修复是否彻底消除 iQOO（Android 16）与艾瑞泽8（Android 10）之间的实机 TLS 握手中断，仍**待实机安装新版 APK 复测验证**。
+
+### 4. P02.1 补充开发：手机端 UI 安全区适配、Wi-Fi 双频诊断、息屏保活与持续测速（2026-12-15）
+- **实机阶段反馈（已核实）**：
+  - [x] iQOO Z11 Turbo 2.4GHz 手机热点 + 艾瑞泽8车机已成功完成 TLS 配对、连接与通信测试，实测取得约 **6.03 Mbps** 有效吞吐量（证明 P02 TLS `DIGEST_NONE` 修复生效）。
+  - 发现新问题 1：iQOO Z11 Turbo（Android 16 / `targetSdk 36`）顶部系统状态栏/挖孔区重叠遮挡应用标题。
+  - 发现新问题 2：手机切换 5GHz 热点时车机不易搜索到热点（原因待实机 Wi-Fi 扫描诊断进一步确认）。
+- **P02.1 本地实现、编译与自动化测试（已通过）**：
+  - [x] 手机端通过 `WindowCompat.setDecorFitsSystemWindows(window, false)` + `ViewCompat.setOnApplyWindowInsetsListener` 动态适配 `statusBars`、`displayCutout`、`navigationBars` 及 `ime` 安全区，并匹配深色主题状态栏图标颜色。
+  - [x] 手机端 `MobileLinkService` 新增 `PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_LOW_LATENCY` 保活锁，以及息屏/亮屏与网络变化连续事件日志监听；车机端 `HeadunitCommClient` 新增 `NetworkCallback` 网络恢复快速重连与异常断开/重连计数。
+  - [x] 新增 `WifiBandUtils`（2.4G/5G/6G 频率-信道转换、DFS 提示与 P03 网络初步评估）、手机端 Wi-Fi/热点诊断报告（明确标注公开 API 限制）与车机端 `is5GHzBandSupported` / SSID / RSSI / 2.4G & 5G 分类扫描报告。
+  - [x] 升级车机端持续性能测试为 `2/4/6/8/10/15 Mbps` × `10/30/60/300 秒` 流式测速，记录每秒吞吐与最近 20 次历史对比，支持分别导出设备能力、通信性能、连续事件日志与 Wi-Fi 诊断 4 类报告。
+  - [x] 全量自动化测试 **19/19 通过**（`ProtocolAndSecurityTest` 6/6、`SocketLifecycleAndMetricsTest` 4/4、`TlsIntegrationTest` 3/3、`WifiBandUtilsTest` 2/2、`DiagnosticReportTest` 2/2、`HeadunitDiagnosticsAndH264Test` 2/2），双端 Debug APK 编译及 Android Lint 均通过。
+- **P02.1 待实机验收项（未验证，严禁标为通过）**：
+  - [ ] iQOO Z11 Turbo 五个页面顶部状态栏/挖孔区、底部手势/三键导航栏与软键盘弹出不遮挡验证。
+  - [ ] 2.4GHz 热点 6Mbps / 10Mbps 持续 60s~300s 吞吐量与并发心跳验证。
+  - [ ] 5GHz 热点扫描诊断（车机授权位置权限后导出 Wi-Fi 诊断 JSON/TXT，确认是否见 5GHz 热点与信道/DFS 情况）。
+  - [ ] 手机息屏 10 分钟以上保活、亮屏恢复、Wi-Fi 开关快速重连实机验证。

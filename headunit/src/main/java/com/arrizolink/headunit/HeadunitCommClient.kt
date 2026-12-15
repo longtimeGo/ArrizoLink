@@ -1,6 +1,11 @@
 package com.arrizolink.headunit
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Debug
 import android.os.SystemClock
 import com.arrizolink.protocol.ConnStage
 import com.arrizolink.protocol.ConnectionState
@@ -21,6 +26,7 @@ import com.arrizolink.protocol.RttSummary
 import com.arrizolink.protocol.ThroughputCalculator
 import com.arrizolink.protocol.ThroughputResult
 import com.arrizolink.protocol.TlsDiagnostics
+import com.arrizolink.protocol.WifiBandUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,6 +35,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.EOFException
 import java.net.DatagramPacket
@@ -36,6 +43,9 @@ import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -89,7 +99,15 @@ class HeadunitCommClient(
     private val bytesSent = AtomicLong(0L)
     private val bytesReceived = AtomicLong(0L)
     private val heartbeatTimeoutsDuringSpeedTest = AtomicInteger(0)
+    private val abnormalDisconnectCount = AtomicInteger(0)
+    private val autoReconnectCount = AtomicInteger(0)
     private val speedTestStopFlag = AtomicBoolean(false)
+    private val historyPrefs = appContext.getSharedPreferences("arrizolink_headunit_perf_history", Context.MODE_PRIVATE)
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    init {
+        registerLanNetworkRecoveryCallback()
+    }
 
     private val writeLock = Any()
     private val pendingPings = ConcurrentHashMap<String, Long>()
@@ -293,9 +311,82 @@ class HeadunitCommClient(
     }
 
     fun destroy() {
+        unregisterLanNetworkCallback()
         disconnect(manual = true)
         discoveryJob?.cancel()
         scope.cancel()
+    }
+
+    /**
+     * 监听车机 Wi-Fi / 以太网恢复事件：若当前处于自动重连等待中，网络恢复后立即唤醒重连，缩短恢复耗时。
+     */
+    private fun registerLanNetworkRecoveryCallback() {
+        try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val req = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                .build()
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    AppLog.info("NetEvent", "车机局域网网络已可用: net=$network")
+                    if (state == ConnectionState.RECONNECTING && reconnectPolicy.shouldReconnect() && targetHost.isNotBlank()) {
+                        AppLog.info("Reconnect", "检测到车机网络恢复，立即触发快速重连至 $targetHost:$targetControlPort")
+                        reconnectJob?.cancel()
+                        reconnectJob = scope.launch {
+                            delay(400L)
+                            if (reconnectPolicy.shouldReconnect() && state == ConnectionState.RECONNECTING) {
+                                autoReconnectCount.incrementAndGet()
+                                val nextGen = connectionGeneration.incrementAndGet()
+                                connectJob = scope.launch {
+                                    runConnectAndReadLoop(nextGen, targetHost, targetControlPort, null, serverDeviceId)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                override fun onLost(network: Network) {
+                    AppLog.warn("NetEvent", "车机局域网网络已断开: net=$network")
+                }
+            }
+            cm.registerNetworkCallback(req, cb)
+            networkCallback = cb
+        } catch (e: Exception) {
+            AppLog.warn("NetEvent", "注册车机网络监听失败: ${e.message}")
+        }
+    }
+
+    private fun unregisterLanNetworkCallback() {
+        networkCallback?.let { cb ->
+            try {
+                val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                cm.unregisterNetworkCallback(cb)
+            } catch (_: Exception) {
+            }
+            networkCallback = null
+        }
+    }
+
+    fun getPerfHistory(): List<ThroughputResult> {
+        val raw = historyPrefs.getString("history_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { parseThroughputResult(arr.getJSONObject(it)) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun clearPerfHistory() {
+        historyPrefs.edit().remove("history_json").apply()
+    }
+
+    private fun appendPerfHistory(result: ThroughputResult) {
+        val list = (listOf(result) + getPerfHistory()).take(20)
+        val arr = JSONArray()
+        list.forEach { arr.put(throughputResultToJson(it)) }
+        historyPrefs.edit().putString("history_json", arr.toString()).apply()
     }
 
     fun sendTestMessage(text: String) {
@@ -811,6 +902,7 @@ class HeadunitCommClient(
             return
         }
         val delayMs = reconnectPolicy.nextDelayMs()
+        abnormalDisconnectCount.incrementAndGet()
         state = ConnectionState.RECONNECTING
         lastError = "$reason（${delayMs / 1000.0}s 后自动重连，第 ${reconnectPolicy.currentAttempt()} 次）"
         AppLog.info("Reconnect", lastError!!)
@@ -820,6 +912,7 @@ class HeadunitCommClient(
         reconnectJob = scope.launch {
             delay(delayMs)
             if (connectionGeneration.get() != gen || !reconnectPolicy.shouldReconnect()) return@launch
+            autoReconnectCount.incrementAndGet()
             // 若连续多次连接旧 IP 失败，尝试通过 UDP 重新发现已配对手机的新 IP
             if (reconnectPolicy.currentAttempt() % 3 == 0) {
                 val rediscoveredIp = quickRediscoverPairedIp(serverDeviceId)
@@ -880,6 +973,7 @@ class HeadunitCommClient(
         durationSec: Int
     ) {
         val reusableBuf = ByteArray(ProtocolConfig.MAX_DATA_PAYLOAD_BYTES)
+        val perSecondMbps = mutableListOf<Double>()
         var startNs = 0L
         var winStartNs = 0L
         var winBytes = 0L
@@ -920,6 +1014,7 @@ class HeadunitCommClient(
                 if (winMs >= 1_000L) {
                     val mbps = ThroughputCalculator.bytesToMbps(winBytes, winMs)
                     if (mbps > peakMbps) peakMbps = mbps
+                    if (perSecondMbps.size < 360) perSecondMbps.add(mbps)
                     currentRecvMbps = mbps
                     winStartNs = nowNs
                     winBytes = 0L
@@ -931,6 +1026,22 @@ class HeadunitCommClient(
         val durationMs = if (startNs > 0L) ((SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000L).coerceAtLeast(1L) else 0L
         val avgMbps = ThroughputCalculator.bytesToMbps(totalBytes, durationMs)
         if (avgMbps > peakMbps) peakMbps = avgMbps
+        val minSecMbps = perSecondMbps.minOrNull() ?: avgMbps
+
+        val netSnap = HeadunitNetworkHelper.inspect(appContext)
+        val rttSnap = lastRttSummary
+        val memInfo = Debug.MemoryInfo()
+        Debug.getMemoryInfo(memInfo)
+        val pssMb = memInfo.totalPss / 1024.0
+        val hbTimeouts = heartbeatTimeoutsDuringSpeedTest.get()
+        val p03Eval = WifiBandUtils.evaluateForP03(
+            avgReceiveMbps = avgMbps,
+            minSecondMbps = minSecMbps,
+            avgRttMs = rttSnap?.avgMs ?: lastRttMs,
+            p95RttMs = rttSnap?.p95Ms ?: lastRttMs,
+            heartbeatTimeouts = hbTimeouts,
+            crcErrors = crcErrors
+        )
 
         val result = ThroughputResult(
             direction = "MOBILE_TO_HEADUNIT",
@@ -944,10 +1055,24 @@ class HeadunitCommClient(
             crcErrors = crcErrors,
             durationMs = durationMs,
             completed = completed && !speedTestStopFlag.get(),
-            controlHeartbeatTimeoutsDuringTest = heartbeatTimeoutsDuringSpeedTest.get(),
-            note = "目标时长 ${durationSec}s"
+            controlHeartbeatTimeoutsDuringTest = hbTimeouts,
+            note = "目标时长 ${durationSec}s",
+            collectedAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()),
+            wifiBand = netSnap.currentBand,
+            wifiFreqMhz = netSnap.currentFreqMhz,
+            wifiChannel = netSnap.currentChannel,
+            wifiRssiDbm = netSnap.currentRssiDbm,
+            perSecondMbps = perSecondMbps,
+            rttAvgMs = rttSnap?.avgMs ?: lastRttMs,
+            rttP95Ms = rttSnap?.p95Ms ?: lastRttMs,
+            rttMaxMs = rttSnap?.maxMs ?: lastRttMs,
+            abnormalDisconnects = abnormalDisconnectCount.get(),
+            autoReconnects = autoReconnectCount.get(),
+            processPssMb = pssMb,
+            p03Assessment = p03Eval
         )
         lastSpeedTestResult = result
+        appendPerfHistory(result)
         try {
             sendControlMessage(
                 ctrlSock,
@@ -1159,22 +1284,54 @@ class HeadunitCommClient(
             put("completed", r.completed)
             put("controlHeartbeatTimeoutsDuringTest", r.controlHeartbeatTimeoutsDuringTest)
             put("note", r.note)
+            put("collectedAt", r.collectedAt)
+            put("wifiBand", r.wifiBand)
+            put("wifiFreqMhz", r.wifiFreqMhz)
+            put("wifiChannel", r.wifiChannel ?: JSONObject.NULL)
+            put("wifiRssiDbm", r.wifiRssiDbm ?: JSONObject.NULL)
+            put("perSecondMbps", JSONArray(r.perSecondMbps))
+            put("rttAvgMs", r.rttAvgMs)
+            put("rttP95Ms", r.rttP95Ms)
+            put("rttMaxMs", r.rttMaxMs)
+            put("abnormalDisconnects", r.abnormalDisconnects)
+            put("autoReconnects", r.autoReconnects)
+            put("processPssMb", r.processPssMb)
+            put("p03Assessment", r.p03Assessment)
         }
 
-        fun parseThroughputResult(obj: JSONObject): ThroughputResult = ThroughputResult(
-            direction = obj.optString("direction", "HEADUNIT_TO_MOBILE"),
-            targetMbps = obj.optDouble("targetMbps", 0.0),
-            actualSendMbps = obj.optDouble("actualSendMbps", 0.0),
-            actualReceiveMbps = obj.optDouble("actualReceiveMbps", 0.0),
-            avgMbps = obj.optDouble("avgMbps", 0.0),
-            peakMbps = obj.optDouble("peakMbps", 0.0),
-            receivedBytes = obj.optLong("receivedBytes", 0L),
-            sequenceAnomalies = obj.optInt("sequenceAnomalies", 0),
-            crcErrors = obj.optInt("crcErrors", 0),
-            durationMs = obj.optLong("durationMs", 0L),
-            completed = obj.optBoolean("completed", false),
-            controlHeartbeatTimeoutsDuringTest = obj.optInt("controlHeartbeatTimeoutsDuringTest", 0),
-            note = obj.optString("note", "")
-        )
+        fun parseThroughputResult(obj: JSONObject): ThroughputResult {
+            val perSec = mutableListOf<Double>()
+            obj.optJSONArray("perSecondMbps")?.let { arr ->
+                for (i in 0 until arr.length()) perSec.add(arr.optDouble(i, 0.0))
+            }
+            return ThroughputResult(
+                direction = obj.optString("direction", "HEADUNIT_TO_MOBILE"),
+                targetMbps = obj.optDouble("targetMbps", 0.0),
+                actualSendMbps = obj.optDouble("actualSendMbps", 0.0),
+                actualReceiveMbps = obj.optDouble("actualReceiveMbps", 0.0),
+                avgMbps = obj.optDouble("avgMbps", 0.0),
+                peakMbps = obj.optDouble("peakMbps", 0.0),
+                receivedBytes = obj.optLong("receivedBytes", 0L),
+                sequenceAnomalies = obj.optInt("sequenceAnomalies", 0),
+                crcErrors = obj.optInt("crcErrors", 0),
+                durationMs = obj.optLong("durationMs", 0L),
+                completed = obj.optBoolean("completed", false),
+                controlHeartbeatTimeoutsDuringTest = obj.optInt("controlHeartbeatTimeoutsDuringTest", 0),
+                note = obj.optString("note", ""),
+                collectedAt = obj.optString("collectedAt", ""),
+                wifiBand = obj.optString("wifiBand", "未知"),
+                wifiFreqMhz = obj.optInt("wifiFreqMhz", 0),
+                wifiChannel = if (obj.has("wifiChannel") && !obj.isNull("wifiChannel")) obj.optInt("wifiChannel") else null,
+                wifiRssiDbm = if (obj.has("wifiRssiDbm") && !obj.isNull("wifiRssiDbm")) obj.optInt("wifiRssiDbm") else null,
+                perSecondMbps = perSec,
+                rttAvgMs = obj.optDouble("rttAvgMs", 0.0),
+                rttP95Ms = obj.optDouble("rttP95Ms", 0.0),
+                rttMaxMs = obj.optDouble("rttMaxMs", 0.0),
+                abnormalDisconnects = obj.optInt("abnormalDisconnects", 0),
+                autoReconnects = obj.optInt("autoReconnects", 0),
+                processPssMb = obj.optDouble("processPssMb", 0.0),
+                p03Assessment = obj.optString("p03Assessment", "")
+            )
+        }
     }
 }

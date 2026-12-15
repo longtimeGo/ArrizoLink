@@ -5,11 +5,18 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.arrizolink.protocol.ConnectionState
 import com.arrizolink.protocol.ProtocolConfig
@@ -17,11 +24,27 @@ import com.arrizolink.protocol.ProtocolConfig
 /**
  * 手机端前台通信服务（connectedDevice 类型）：
  * - 用户主动启动，状态栏常驻可见，并提供“停止服务”快捷操作。
- * - 防止重复启动；停止时完整释放全部 Socket、线程与协程。
+ * - P02.1 息屏保活增强：运行期间持有 PARTIAL_WAKE_LOCK 与 WIFI_MODE_FULL_LOW_LATENCY，
+ *   并监听息屏/亮屏与网络变化事件写入连续日志；服务停止时完整释放全部锁、回调、Socket 与协程。
  */
 class MobileLinkService : Service() {
 
     private var commServer: MobileCommServer? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var screenReceiverRegistered = false
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF ->
+                    AppLog.info("KeepAlive", "手机屏幕已熄灭 (ACTION_SCREEN_OFF)，前台服务与 WakeLock/WifiLock 保持运行")
+                Intent.ACTION_SCREEN_ON ->
+                    AppLog.info("KeepAlive", "手机屏幕已点亮 (ACTION_SCREEN_ON)，当前会话=${latestSnapshot.connectionState.displayName}")
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -48,6 +71,9 @@ class MobileLinkService : Service() {
                     AppLog.info("Service", "前台服务已在运行中，复用现有服务端实例")
                     return START_NOT_STICKY
                 }
+                acquireKeepAliveLocks()
+                registerSystemMonitors()
+
                 val store = MobileSecurityStore(this)
                 val server = MobileCommServer(this, store) { snapshot ->
                     latestSnapshot = snapshot
@@ -65,6 +91,7 @@ class MobileLinkService : Service() {
     }
 
     override fun onDestroy() {
+        releaseKeepAliveAndMonitors()
         commServer?.stop()
         if (activeServerInstance === commServer) {
             activeServerInstance = null
@@ -76,6 +103,7 @@ class MobileLinkService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun stopServerAndSelf() {
+        releaseKeepAliveAndMonitors()
         commServer?.stop()
         if (activeServerInstance === commServer) {
             activeServerInstance = null
@@ -83,6 +111,91 @@ class MobileLinkService : Service() {
         commServer = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    private fun acquireKeepAliveLocks() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (wakeLock == null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ArrizoLink:MobileLinkWakeLock").apply {
+                    setReferenceCounted(false)
+                    // 设定 4 小时安全上限，服务停止时主动 release
+                    acquire(4 * 60 * 60 * 1000L)
+                }
+            }
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            if (wm != null && wifiLock == null) {
+                val mode = WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                wifiLock = wm.createWifiLock(mode, "ArrizoLink:MobileWifiLock").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+            AppLog.info("KeepAlive", "已申请 PARTIAL_WAKE_LOCK 与 WIFI_MODE_FULL_LOW_LATENCY 保活锁")
+        } catch (e: Exception) {
+            AppLog.warn("KeepAlive", "申请保活锁异常: ${e.message}")
+        }
+    }
+
+    private fun registerSystemMonitors() {
+        if (!screenReceiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            registerReceiver(screenReceiver, filter)
+            screenReceiverRegistered = true
+        }
+        if (networkCallback == null) {
+            try {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val cb = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        AppLog.info("NetEvent", "手机网络可用: net=$network")
+                    }
+
+                    override fun onLost(network: Network) {
+                        AppLog.warn("NetEvent", "手机网络断开: net=$network")
+                    }
+
+                    override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                        AppLog.info("NetEvent", "手机网络链路变化: iface=${linkProperties.interfaceName}")
+                    }
+                }
+                cm.registerDefaultNetworkCallback(cb)
+                networkCallback = cb
+            } catch (e: Exception) {
+                AppLog.warn("NetEvent", "注册网络监听失败: ${e.message}")
+            }
+        }
+    }
+
+    private fun releaseKeepAliveAndMonitors() {
+        if (screenReceiverRegistered) {
+            try {
+                unregisterReceiver(screenReceiver)
+            } catch (_: Exception) {
+            }
+            screenReceiverRegistered = false
+        }
+        networkCallback?.let { cb ->
+            try {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                cm.unregisterNetworkCallback(cb)
+            } catch (_: Exception) {
+            }
+            networkCallback = null
+        }
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (_: Exception) {
+        }
+        wifiLock = null
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Exception) {
+        }
+        wakeLock = null
     }
 
     private fun startForegroundSafe(notification: Notification) {

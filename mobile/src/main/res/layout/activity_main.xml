@@ -6,8 +6,9 @@
     android:background="@color/bg_page"
     android:orientation="vertical">
 
-    <!-- 顶部标题栏 -->
+    <!-- 顶部标题栏：运行时通过 WindowInsetsCompat 动态附加 statusBars + displayCutout 顶部安全区，不硬编码高度 -->
     <LinearLayout
+        android:id="@+id/headerBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/bg_nav"
@@ -61,6 +62,7 @@
 
     <!-- 中间内容区 -->
     <FrameLayout
+        android:id="@+id/contentContainer"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1">
@@ -564,9 +566,31 @@
                         android:id="@+id/btnExportTxtSaf"
                         android:layout_width="wrap_content"
                         android:layout_height="40dp"
+                        android:layout_marginEnd="8dp"
                         android:background="@drawable/bg_button_secondary"
                         android:paddingHorizontal="12dp"
                         android:text="另存TXT"
+                        android:textColor="@color/accent_teal"
+                        android:textSize="13sp" />
+
+                    <Button
+                        android:id="@+id/btnExportWifiJson"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_button_secondary"
+                        android:paddingHorizontal="12dp"
+                        android:text="导出Wi-Fi JSON"
+                        android:textColor="@color/accent_teal"
+                        android:textSize="13sp" />
+
+                    <Button
+                        android:id="@+id/btnExportWifiTxt"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:background="@drawable/bg_button_secondary"
+                        android:paddingHorizontal="12dp"
+                        android:text="导出Wi-Fi TXT"
                         android:textColor="@color/accent_teal"
                         android:textSize="13sp" />
                 </LinearLayout>
@@ -620,11 +644,22 @@
                     android:id="@+id/btnCopyLogs"
                     android:layout_width="0dp"
                     android:layout_height="40dp"
-                    android:layout_marginEnd="8dp"
+                    android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_button_secondary"
                     android:text="复制日志"
                     android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/btnExportLogsTxt"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_button_secondary"
+                    android:text="导出日志TXT"
+                    android:textColor="@color/accent_teal"
                     android:textSize="13sp" />
 
                 <Button
@@ -855,10 +890,12 @@
         android:layout_height="1dp"
         android:background="@color/divider" />
 
-    <!-- 底部导航栏（5 项：连接 / 测速 / 检测 / 日志 / 设置） -->
+    <!-- 底部导航栏：运行时动态附加 navigationBars 底部安全区，兼容手势导航与三键导航 -->
     <LinearLayout
+        android:id="@+id/bottomNavBar"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
+        android:minHeight="56dp"
         android:background="@color/bg_nav"
         android:orientation="horizontal">
 

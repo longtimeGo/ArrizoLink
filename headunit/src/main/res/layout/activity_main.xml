@@ -546,17 +546,17 @@
                             android:textColor="@color/text_primary" />
 
                         <RadioButton
-                            android:id="@+id/rbRate12"
+                            android:id="@+id/rbRate10"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="12M"
+                            android:text="10M"
                             android:textColor="@color/text_primary" />
 
                         <RadioButton
-                            android:id="@+id/rbRate20"
+                            android:id="@+id/rbRate15"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="20M"
+                            android:text="15M"
                             android:textColor="@color/text_primary" />
                     </RadioGroup>
 
@@ -595,7 +595,15 @@
                             android:id="@+id/rbDur60"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:layout_marginEnd="14dp"
                             android:text="60秒"
+                            android:textColor="@color/text_primary" />
+
+                        <RadioButton
+                            android:id="@+id/rbDur300"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="300秒"
                             android:textColor="@color/text_primary" />
                     </RadioGroup>
 
@@ -909,9 +917,42 @@
                             android:id="@+id/btnExportTxtSaf"
                             android:layout_width="wrap_content"
                             android:layout_height="46dp"
+                            android:layout_marginEnd="6dp"
                             android:background="@drawable/bg_button_secondary"
                             android:paddingHorizontal="12dp"
                             android:text="另存TXT"
+                            android:textColor="@color/accent_teal"
+                            android:textSize="13sp" />
+
+                        <Button
+                            android:id="@+id/btnHuRequestWifiScanPerm"
+                            android:layout_width="wrap_content"
+                            android:layout_height="46dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/bg_button_secondary"
+                            android:paddingHorizontal="12dp"
+                            android:text="授权Wi-Fi扫描"
+                            android:textColor="@color/accent_amber"
+                            android:textSize="13sp" />
+
+                        <Button
+                            android:id="@+id/btnHuExportWifiJson"
+                            android:layout_width="wrap_content"
+                            android:layout_height="46dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/bg_button_secondary"
+                            android:paddingHorizontal="12dp"
+                            android:text="Wi-Fi JSON"
+                            android:textColor="@color/accent_teal"
+                            android:textSize="13sp" />
+
+                        <Button
+                            android:id="@+id/btnHuExportWifiTxt"
+                            android:layout_width="wrap_content"
+                            android:layout_height="46dp"
+                            android:background="@drawable/bg_button_secondary"
+                            android:paddingHorizontal="12dp"
+                            android:text="Wi-Fi TXT"
                             android:textColor="@color/accent_teal"
                             android:textSize="13sp" />
                     </LinearLayout>
@@ -963,7 +1004,7 @@
 
                 <Button
                     android:id="@+id/btnCopyLogs"
-                    android:layout_width="180dp"
+                    android:layout_width="160dp"
                     android:layout_height="50dp"
                     android:layout_marginEnd="10dp"
                     android:background="@drawable/bg_button_primary"
@@ -972,8 +1013,18 @@
                     android:textSize="15sp" />
 
                 <Button
+                    android:id="@+id/btnHuExportLogsTxt"
+                    android:layout_width="170dp"
+                    android:layout_height="50dp"
+                    android:layout_marginEnd="10dp"
+                    android:background="@drawable/bg_button_secondary"
+                    android:text="导出连续日志TXT"
+                    android:textColor="@color/accent_teal"
+                    android:textSize="15sp" />
+
+                <Button
                     android:id="@+id/btnClearLogs"
-                    android:layout_width="150dp"
+                    android:layout_width="140dp"
                     android:layout_height="50dp"
                     android:background="@drawable/bg_button_secondary"
                     android:text="清空日志"

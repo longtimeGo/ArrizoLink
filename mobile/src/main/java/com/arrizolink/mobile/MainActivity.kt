@@ -16,6 +16,10 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.arrizolink.protocol.ConnectionState
 import com.arrizolink.protocol.ProtocolConfig
 import kotlinx.coroutines.CoroutineScope
@@ -120,10 +124,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android 15/16 (targetSdk 36) 默认强制 Edge-to-Edge：统一通过 WindowInsetsCompat 动态适配安全区
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
         securityStore = MobileSecurityStore(this)
 
         bindViews()
+        applyWindowInsetsSafely()
         setupNavigation()
         setupActions()
         loadSettings()
@@ -187,6 +194,65 @@ class MainActivity : AppCompatActivity() {
         etDataPort = findViewById(R.id.etDataPort)
         etDiscoveryPort = findViewById(R.id.etDiscoveryPort)
         rgVideoPreset = findViewById(R.id.rgVideoPreset)
+    }
+
+    /**
+     * 动态处理顶部状态栏、原子岛/挖孔区（displayCutout）、底部手势/三键导航栏及软键盘 IME Insets。
+     * 记录原始 padding 避免多次回调导致 Insets 重复叠加，且不硬编码状态栏高度。
+     */
+    private fun applyWindowInsetsSafely() {
+        val headerBar = findViewById<View>(R.id.headerBar)
+        val contentContainer = findViewById<View>(R.id.contentContainer)
+        val bottomNavBar = findViewById<View>(R.id.bottomNavBar)
+
+        val headerInitLeft = headerBar.paddingLeft
+        val headerInitTop = headerBar.paddingTop
+        val headerInitRight = headerBar.paddingRight
+        val headerInitBottom = headerBar.paddingBottom
+
+        val navInitLeft = bottomNavBar.paddingLeft
+        val navInitTop = bottomNavBar.paddingTop
+        val navInitRight = bottomNavBar.paddingRight
+        val navInitBottom = bottomNavBar.paddingBottom
+
+        // 深色主题下将状态栏与导航栏图标设为浅色高对比度
+        WindowInsetsControllerCompat(window, rootContainer).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, windowInsets ->
+            val topSafe = windowInsets.getInsets(
+                WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val navBars = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+            val imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
+
+            headerBar.setPadding(
+                headerInitLeft + topSafe.left,
+                headerInitTop + topSafe.top,
+                headerInitRight + topSafe.right,
+                headerInitBottom
+            )
+
+            // 软键盘弹出时为内容区留出 IME 高度并隐藏底部导航栏安全区叠加，避免遮挡输入框
+            if (imeVisible) {
+                contentContainer.setPadding(topSafe.left, 0, topSafe.right, ime.bottom)
+                bottomNavBar.visibility = View.GONE
+            } else {
+                contentContainer.setPadding(topSafe.left, 0, topSafe.right, 0)
+                bottomNavBar.visibility = View.VISIBLE
+                bottomNavBar.setPadding(
+                    navInitLeft + navBars.left,
+                    navInitTop,
+                    navInitRight + navBars.right,
+                    navInitBottom + navBars.bottom
+                )
+            }
+            WindowInsetsCompat.CONSUMED
+        }
+        ViewCompat.requestApplyInsets(rootContainer)
     }
 
     private fun setupNavigation() {
@@ -343,10 +409,37 @@ class MainActivity : AppCompatActivity() {
             pendingSafContent = report.toReadableText()
             createTxtDocLauncher.launch(ReportExporter.buildDefaultFileName("arrizolink_mobile_report", "txt"))
         }
+        findViewById<Button>(R.id.btnExportWifiJson).setOnClickListener {
+            val netSnap = latestNetworkSnapshot ?: NetworkHelper.inspect(this)
+            val name = ReportExporter.buildDefaultFileName("arrizolink_mobile_wifi", "json")
+            val json = NetworkHelper.buildWifiDiagnosticReportJson(netSnap, latestServerSnapshot)
+            ReportExporter.saveToAppDirectory(this, name, json)
+                .onSuccess {
+                    tvExportHint.text = "Wi-Fi 诊断 JSON 已保存: ${it.absolutePath}"
+                    Toast.makeText(this, "Wi-Fi JSON 导出成功", Toast.LENGTH_SHORT).show()
+                }
+        }
+        findViewById<Button>(R.id.btnExportWifiTxt).setOnClickListener {
+            val netSnap = latestNetworkSnapshot ?: NetworkHelper.inspect(this)
+            val name = ReportExporter.buildDefaultFileName("arrizolink_mobile_wifi", "txt")
+            val txt = NetworkHelper.buildWifiDiagnosticReportText(netSnap, latestServerSnapshot)
+            ReportExporter.saveToAppDirectory(this, name, txt)
+                .onSuccess {
+                    tvExportHint.text = "Wi-Fi 诊断 TXT 已保存: ${it.absolutePath}"
+                    Toast.makeText(this, "Wi-Fi TXT 导出成功", Toast.LENGTH_SHORT).show()
+                }
+        }
 
         findViewById<Button>(R.id.btnCopyLogs).setOnClickListener {
             ReportExporter.copyToClipboard(this, "ArrizoLinkMobileLogs", AppLog.getAllText())
             Toast.makeText(this, "运行日志已复制", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.btnExportLogsTxt).setOnClickListener {
+            val name = ReportExporter.buildDefaultFileName("arrizolink_mobile_event_log", "txt")
+            ReportExporter.saveToAppDirectory(this, name, AppLog.getAllText())
+                .onSuccess {
+                    Toast.makeText(this, "连续日志已导出: ${it.name}", Toast.LENGTH_SHORT).show()
+                }
         }
         findViewById<Button>(R.id.btnClearLogs).setOnClickListener { AppLog.clear() }
         findViewById<Button>(R.id.btnSaveSettings).setOnClickListener { saveSettings() }
@@ -495,8 +588,11 @@ class MainActivity : AppCompatActivity() {
             val report = withContext(Dispatchers.IO) {
                 DeviceDiagnostics.collect(this@MainActivity, rootContainer)
             }
+            val netSnap = withContext(Dispatchers.IO) { NetworkHelper.inspect(this@MainActivity) }
             latestReport = report
-            tvDiagnosticsReport.text = report.toReadableText()
+            latestNetworkSnapshot = netSnap
+            tvDiagnosticsReport.text = report.toReadableText() + "\n\n" +
+                NetworkHelper.buildWifiDiagnosticReportText(netSnap, latestServerSnapshot)
         }
     }
 

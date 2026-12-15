@@ -87,3 +87,18 @@
 - [ ] 空闲 RTT（20/100 次）与 2~20Mbps 双向吞吐测试（含 6Mbps / 12Mbps 持续 60s 及并发心跳稳定性）
 - [ ] 手机锁屏后台保活（OriginOS 电池策略）与车机返回原厂桌面行为
 - [ ] 主动断开停止重连、删除配对记录后拒绝重连、原厂功能兼容性回归检查
+
+### 3. P02 第二轮实机联调故障诊断与修复（2026-12-15）
+- **实测现象（方案 A：手机热点 `10.246.16.197` ↔ 车机 `10.246.16.116`）**：
+  - UDP 局域网发现成功（手机 `21:44:36.914` 收到车机探测并响应）。
+  - TCP 建连成功（手机 `21:44:57.920`、`21:45:21.440`、`21:46:10.730` 三次 `accept` 到车机连接）。
+  - 三次均在 **34~71ms 内于 `TLS_HANDSHAKE` 阶段中断**（未进入 `HELLO`）：手机报 `Read error: I/O error during system call, Success`，车机报 `Connection closed by peer`，手机未弹出配对确认。
+- **代码审计定位到的已确认缺陷**：
+  1. `MobileSecurityStore.generateTlsKeyPair()` 未在 `KeyGenParameterSpec.setDigests(...)` 中包含 `KeyProperties.DIGEST_NONE`，而 Android Conscrypt/BoringSSL 在服务端使用 `AndroidKeyStore` ECDSA 私钥签名 TLS 握手消息时会调用 `NONEwithECDSA`，导致 `startHandshake()` 签名失败。
+  2. `MobileSecurityStore.ensureTlsIdentity()` 通过 `KeyManagerFactory.init(AndroidKeyStore, null)` 加载整个 Keystore（与 AES 密钥混存），且证书 `notBefore` 设为当前时刻无时钟容差。
+  3. `HeadunitCommClient`（原第 667 行）与 `MobileCommServer`（原第 664 行）异常日志仅打印 `e.message`，未输出异常类名、cause 链、完整堆栈与通信阶段。
+- **本轮已实施修复与本地验证**：
+  - [x] `MobileSecurityStore` 升级证书别名为 `arrizolink_mobile_tls_v2`，补齐 `DIGEST_NONE`、`DIGEST_SHA256/384/512`，`notBefore` 前移 1 天，改为显式 `SingleAliasServerKeyManager`。
+  - [x] 双端全链路接入 `connectionId` 阶段日志（`TCP_*` / `TLS_HANDSHAKE_*` / `APPLICATION_HELLO_*` / `PAIR_*`）、TLS 版本/Cipher/指纹/耗时日志及完整异常堆栈日志。
+  - [x] 新增真实本地 ECDSA P-256 TLS Client/Server 集成测试 `TlsIntegrationTest`（3/3 通过），总计 **17/17** 自动化测试全部通过，双端 Debug APK 与 Lint 均通过。
+- **待实机复测确认**：上述修复是否彻底消除 iQOO（Android 16）与艾瑞泽8（Android 10）之间的实机 TLS 握手中断，仍**待实机安装新版 APK 复测验证**。

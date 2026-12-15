@@ -26,16 +26,16 @@ object AppLog {
     fun warn(tag: String, message: String) = append("WARN", tag, message)
 
     fun error(tag: String, message: String, tr: Throwable? = null) {
-        val full = if (tr != null) "$message (${tr.javaClass.simpleName}: ${tr.message})" else message
-        append("ERROR", tag, full)
+        val full = if (tr != null) "$message (${tr.javaClass.name}: ${tr.message})" else message
+        append("ERROR", tag, full, tr)
     }
 
-    private fun append(level: String, tag: String, message: String) {
+    private fun append(level: String, tag: String, message: String, tr: Throwable? = null) {
         val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
         val line = "$time [$level/$tag] $message"
         when (level) {
-            "WARN" -> Log.w("ArrizoMobile-$tag", message)
-            "ERROR" -> Log.e("ArrizoMobile-$tag", message)
+            "WARN" -> Log.w("ArrizoMobile-$tag", message, tr)
+            "ERROR" -> Log.e("ArrizoMobile-$tag", message, tr)
             else -> Log.i("ArrizoMobile-$tag", message)
         }
         val snapshot: String

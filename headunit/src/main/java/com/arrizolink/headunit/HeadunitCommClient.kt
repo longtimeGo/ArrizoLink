@@ -2,6 +2,7 @@ package com.arrizolink.headunit
 
 import android.content.Context
 import android.os.SystemClock
+import com.arrizolink.protocol.ConnStage
 import com.arrizolink.protocol.ConnectionState
 import com.arrizolink.protocol.ControlFrameCodec
 import com.arrizolink.protocol.ControlMessage
@@ -19,6 +20,7 @@ import com.arrizolink.protocol.RttStats
 import com.arrizolink.protocol.RttSummary
 import com.arrizolink.protocol.ThroughputCalculator
 import com.arrizolink.protocol.ThroughputResult
+import com.arrizolink.protocol.TlsDiagnostics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -419,7 +421,7 @@ class HeadunitCommClient(
                 )
 
                 // 2. 建立独立数据通道 TLS 连接（使用相同固定证书指纹校验）
-                ds = openTlsSocket(targetHost, targetDataPort, PinnedCertTrustManager(certHex))
+                ds = openTlsSocket(TlsDiagnostics.newConnectionId(), targetHost, targetDataPort, PinnedCertTrustManager(certHex))
                 dataSocket = ds
                 val authBytes = "$sid|$token".toByteArray(Charsets.UTF_8)
                 DataFrameCodec.writeFrame(ds.outputStream, DataFrameType.AUTH, 0, SystemClock.elapsedRealtimeNanos(), authBytes)
@@ -498,9 +500,11 @@ class HeadunitCommClient(
         val captureTm = if (isPairingAttempt) PairingCaptureTrustManager() else null
         val tm: TrustManager = captureTm ?: PinnedCertTrustManager(trustedCandidate!!.serverCertSha256Hex)
 
+        val connId = TlsDiagnostics.newConnectionId()
+        var currentStage = ConnStage.TCP_CONNECT_START
         var sock: SSLSocket? = null
         try {
-            sock = openTlsSocket(host, port, tm)
+            sock = openTlsSocket(connId, host, port, tm) { stage -> currentStage = stage }
             if (connectionGeneration.get() != gen) {
                 closeQuietly(sock)
                 return
@@ -509,6 +513,8 @@ class HeadunitCommClient(
             val input = sock.inputStream
 
             // 1. 发送 HELLO
+            currentStage = ConnStage.APPLICATION_HELLO_START
+            AppLog.info("Control", "[$connId] ${ConnStage.APPLICATION_HELLO_START} | target=$host:$port")
             sendControlMessage(
                 sock,
                 ControlMessage(
@@ -520,10 +526,14 @@ class HeadunitCommClient(
                     }
                 )
             )
+            currentStage = ConnStage.APPLICATION_HELLO_SENT
+            AppLog.info("Control", "[$connId] ${ConnStage.APPLICATION_HELLO_SENT}")
             val helloAck = ControlFrameCodec.readMessage(input)
             if (helloAck.type != ControlMessageType.HELLO_ACK) {
                 throw IllegalStateException("握手失败，收到非预期响应: ${helloAck.type}")
             }
+            currentStage = ConnStage.APPLICATION_HELLO_ACK
+            AppLog.info("Control", "[$connId] ${ConnStage.APPLICATION_HELLO_ACK} | server=${helloAck.data.optString("serverDeviceName")}")
             val srvDeviceId = helloAck.data.optString("serverDeviceId", "")
             val srvName = helloAck.data.optString("serverDeviceName", "ArrizoLink 手机")
             val challenge = helloAck.data.optString("challenge", "")
@@ -538,7 +548,6 @@ class HeadunitCommClient(
                     ?: throw IllegalStateException("未捕获服务端 TLS 证书指纹")
                 state = ConnectionState.PAIRING
                 emitSnapshot()
-                AppLog.info("Pairing", "已发起首次配对请求，请在手机端点击确认...")
                 sendControlMessage(
                     sock,
                     ControlMessage(
@@ -551,6 +560,8 @@ class HeadunitCommClient(
                         }
                     )
                 )
+                currentStage = ConnStage.PAIR_REQUEST_SENT
+                AppLog.info("Pairing", "[$connId] ${ConnStage.PAIR_REQUEST_SENT} | 等待手机端确认 (seenFpShort=${PairingSecurity.shortFingerprint(seenFp)})")
                 // 等待手机端用户点击确认（最长 50s）
                 sock.soTimeout = 50_000
                 val pairResp = ControlFrameCodec.readMessage(input)
@@ -658,13 +669,19 @@ class HeadunitCommClient(
             }
         } catch (_: EOFException) {
             if (connectionGeneration.get() == gen) {
-                AppLog.warn("Client", "控制通道被手机端关闭")
+                AppLog.warn("Client", "[$connId] 控制通道被手机端关闭 (stage=$currentStage)")
                 scheduleReconnectIfAllowed(gen, "手机端关闭连接")
             }
         } catch (e: Exception) {
             if (connectionGeneration.get() == gen) {
-                val msg = e.message ?: e.javaClass.simpleName
-                AppLog.error("Client", "控制通道连接失败或中断: $msg")
+                val detail = TlsDiagnostics.formatExceptionDetail(
+                    connId = connId,
+                    stage = currentStage,
+                    closeInfo = "headunit-client 异常中断(target=$host:$port, isPairing=$isPairingAttempt)",
+                    throwable = e
+                )
+                AppLog.error("Client", detail, e)
+                val msg = "${e.javaClass.simpleName}: ${e.message ?: "连接中断"} ($currentStage)"
                 lastError = msg
                 // 首次配对失败或明确认证拒绝不盲目无限重连，提示用户处理
                 if (isPairingAttempt || msg.contains("配对") || msg.contains("认证")) {
@@ -1006,26 +1023,70 @@ class HeadunitCommClient(
     }
 
     /**
-     * 打开绑定到局域网 Network（如 Wi-Fi）的 TLS Socket，避免误走移动数据或 VPN。
+     * 打开绑定到局域网 Network（如 Wi-Fi）的 TLS Socket，避免误走移动数据或 VPN，并输出完整阶段日志。
      */
-    private fun openTlsSocket(host: String, port: Int, trustManager: TrustManager): SSLSocket {
+    private fun openTlsSocket(
+        connId: String,
+        host: String,
+        port: Int,
+        trustManager: TrustManager,
+        onStage: (String) -> Unit = {}
+    ): SSLSocket {
+        onStage(ConnStage.TCP_CONNECT_START)
+        AppLog.info("Net", "[$connId] ${ConnStage.TCP_CONNECT_START} | target=$host:$port")
         val rawSocket = Socket()
         val lanNet = HeadunitNetworkHelper.inspect(appContext).preferredLanNetwork
         if (lanNet != null) {
             try {
                 lanNet.bindSocket(rawSocket)
             } catch (e: Exception) {
-                AppLog.warn("Net", "绑定局域网 Network 失败，回退默认路由: ${e.message}")
+                AppLog.warn("Net", "[$connId] 绑定局域网 Network 失败，回退默认路由: ${e.message}")
             }
         }
         rawSocket.connect(InetSocketAddress(host, port), ProtocolConfig.TCP_CONNECT_TIMEOUT_MS.toInt())
         rawSocket.tcpNoDelay = true
         rawSocket.soTimeout = ProtocolConfig.TCP_CONNECT_TIMEOUT_MS.toInt() + 3_000
+        onStage(ConnStage.TCP_CONNECT_SUCCESS)
+        AppLog.info("Net", "[$connId] ${ConnStage.TCP_CONNECT_SUCCESS} | local=${rawSocket.localAddress?.hostAddress}:${rawSocket.localPort} -> $host:$port")
 
         val sslContext = SSLContext.getInstance("TLS")
         sslContext.init(null, arrayOf(trustManager), null)
-        val sslSocket = sslContext.socketFactory.createSocket(rawSocket, host, port, true) as SSLSocket
-        sslSocket.startHandshake()
+        val sslSocket = (sslContext.socketFactory.createSocket(rawSocket, host, port, true) as SSLSocket).apply {
+            enabledProtocols = supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
+        }
+
+        onStage(ConnStage.TLS_HANDSHAKE_START)
+        val hsStartMs = SystemClock.elapsedRealtime()
+        AppLog.info(
+            "TLS",
+            "[$connId] ${ConnStage.TLS_HANDSHAKE_START} | role=headunit-client->mobile-server | target=$host:$port | enabledProtocols=${sslSocket.enabledProtocols.joinToString(",")}"
+        )
+        try {
+            sslSocket.startHandshake()
+        } catch (e: Exception) {
+            onStage(ConnStage.TLS_HANDSHAKE_FAILED)
+            val detail = TlsDiagnostics.formatExceptionDetail(
+                connId = connId,
+                stage = ConnStage.TLS_HANDSHAKE_FAILED,
+                closeInfo = "TLS握手失败(headunit-client, target=$host:$port)",
+                throwable = e
+            )
+            AppLog.error("TLS", detail, e)
+            closeQuietly(sslSocket)
+            throw e
+        }
+        val hsElapsed = SystemClock.elapsedRealtime() - hsStartMs
+        onStage(ConnStage.TLS_HANDSHAKE_SUCCESS)
+        AppLog.info(
+            "TLS",
+            TlsDiagnostics.formatTlsSuccess(
+                connId = connId,
+                localRole = "headunit-client",
+                remoteRole = "mobile-server($host:$port)",
+                socket = sslSocket,
+                handshakeElapsedMs = hsElapsed
+            )
+        )
         return sslSocket
     }
 

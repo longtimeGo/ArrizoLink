@@ -17,6 +17,12 @@
 - **现象**：车机 Android 10 上 `OMX.google.h264.decoder`、`OMX.google.h264.encoder`、`OMX.google.hevc.decoder` 返回 `isHardwareAccelerated=false` 且 `isSoftwareOnly=false`，原报告将其展示为 `未标明/混合`。
 - **修复**：保留原始 API 字段，同时对 `OMX.google.*` / `c2.android.*` 且非硬件加速的条目在可读报告中明确标注为 `软件实现(系统未标明 isSoftwareOnly)`。
 
+### 2.1 P02 首次实机联调 TLS 握手 34~71ms 内中断（代码缺陷已修复，待实机复测）
+- **状态**：🔧 代码缺陷已定位修复，待双端实机复测验证
+- **现象**：iQOO 手机热点（`10.246.16.197`）与艾瑞泽8车机（`10.246.16.116`）UDP 发现与 TCP 三次握手均成功，但连续 3 次均在 `startHandshake()` 阶段 34~71ms 内中断，未到达 `HELLO`。
+- **定位缺陷**：`MobileSecurityStore.generateTlsKeyPair()` 遗漏 `KeyProperties.DIGEST_NONE`（Android Conscrypt 使用 `NONEwithECDSA` 签名 TLS 握手），且未显式绑定单一 `X509ExtendedKeyManager` 别名、日志未打印异常类名与堆栈。
+- **应对**：升级 Keystore 别名为 `arrizolink_mobile_tls_v2` 强制重新生成含 `DIGEST_NONE` 的 ECDSA P-256 证书，使用 `SingleAliasServerKeyManager` 与 `notBefore - 1d` 时钟容差，并在双端加入带 `connectionId` 的全阶段与完整堆栈诊断日志。
+
 ---
 
 ## 二、已确认的平台约束与架构风险（P02/P03 重点应对）

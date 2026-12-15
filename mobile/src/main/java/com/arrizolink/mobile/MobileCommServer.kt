@@ -3,6 +3,7 @@ package com.arrizolink.mobile
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
+import com.arrizolink.protocol.ConnStage
 import com.arrizolink.protocol.ConnectionState
 import com.arrizolink.protocol.ControlFrameCodec
 import com.arrizolink.protocol.ControlMessage
@@ -19,6 +20,7 @@ import com.arrizolink.protocol.RttStats
 import com.arrizolink.protocol.RttSummary
 import com.arrizolink.protocol.ThroughputCalculator
 import com.arrizolink.protocol.ThroughputResult
+import com.arrizolink.protocol.TlsDiagnostics
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -181,10 +183,12 @@ class MobileCommServer(
 
             val ctrlSrv = (ctx.serverSocketFactory.createServerSocket() as SSLServerSocket).apply {
                 reuseAddress = true
+                enabledProtocols = supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
                 bind(InetSocketAddress(controlPort))
             }
             val dataSrv = (ctx.serverSocketFactory.createServerSocket() as SSLServerSocket).apply {
                 reuseAddress = true
+                enabledProtocols = supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
                 bind(InetSocketAddress(dataPort))
             }
             val udpSock = DatagramSocket(null).apply {
@@ -429,11 +433,14 @@ class MobileCommServer(
                 val client = serverSocket.accept() as SSLSocket
                 client.tcpNoDelay = true
                 client.soTimeout = ProtocolConfig.HEARTBEAT_TIMEOUT_MS.toInt() + 2_000
+                val connId = TlsDiagnostics.newConnectionId()
                 val remoteIp = client.inetAddress?.hostAddress ?: "unknown"
-                AppLog.info("Server", "收到车机控制通道 TLS 连接: $remoteIp")
+                AppLog.info(
+                    "Server",
+                    "[$connId] ${ConnStage.TCP_ACCEPT_SUCCESS} | remote=$remoteIp:${client.port} | localPort=$controlPort"
+                )
 
-                // 单会话约束：若已有已认证会话，记录并关闭旧连接或新连接（此处对同一设备重连允许平滑替换，不同设备并发则拒绝）
-                scope?.launch { handleControlClient(client, remoteIp) }
+                scope?.launch { handleControlClient(connId, client, remoteIp) }
             } catch (e: SocketException) {
                 if (running.get()) AppLog.warn("Server", "控制通道监听结束: ${e.message}")
                 break
@@ -443,13 +450,45 @@ class MobileCommServer(
         }
     }
 
-    private suspend fun handleControlClient(socket: SSLSocket, remoteIp: String) {
+    private suspend fun handleControlClient(connId: String, socket: SSLSocket, remoteIp: String) {
         var authenticatedSessionId: String? = null
         var clientDeviceId: String? = null
+        var currentStage = ConnStage.TLS_HANDSHAKE_START
         val challenge = PairingSecurity.generateNonce()
 
         try {
-            socket.startHandshake()
+            val hsStartMs = SystemClock.elapsedRealtime()
+            AppLog.info(
+                "TLS",
+                "[$connId] ${ConnStage.TLS_HANDSHAKE_START} | role=mobile-server<-headunit-client | remote=$remoteIp | enabledProtocols=${socket.enabledProtocols.joinToString(",")}"
+            )
+            try {
+                socket.startHandshake()
+            } catch (e: Exception) {
+                currentStage = ConnStage.TLS_HANDSHAKE_FAILED
+                val detail = TlsDiagnostics.formatExceptionDetail(
+                    connId = connId,
+                    stage = currentStage,
+                    closeInfo = "TLS握手阶段中断(mobile-server, remote=$remoteIp)",
+                    throwable = e
+                )
+                AppLog.error("TLS", detail, e)
+                throw e
+            }
+            val hsElapsed = SystemClock.elapsedRealtime() - hsStartMs
+            AppLog.info(
+                "TLS",
+                TlsDiagnostics.formatTlsSuccess(
+                    connId = connId,
+                    localRole = "mobile-server",
+                    remoteRole = "headunit-client($remoteIp)",
+                    socket = socket,
+                    handshakeElapsedMs = hsElapsed,
+                    fallbackCertSha256Hex = serverCertSha256Hex
+                )
+            )
+
+            currentStage = ConnStage.APPLICATION_HELLO_START
             val input = socket.inputStream
             while (running.get() && !socket.isClosed) {
                 val msg = ControlFrameCodec.readMessage(input)
@@ -457,10 +496,12 @@ class MobileCommServer(
 
                 when (msg.type) {
                     ControlMessageType.HELLO -> {
+                        currentStage = ConnStage.APPLICATION_HELLO_RECEIVED
                         val devId = msg.data.optString("deviceId", "")
                         val devName = msg.data.optString("deviceName", "车机设备")
                         clientDeviceId = devId
                         val isPaired = devId.isNotBlank() && securityStore.findTrustedDevice(devId) != null
+                        AppLog.info("Control", "[$connId] ${ConnStage.APPLICATION_HELLO_RECEIVED} | device=$devName ($remoteIp, paired=$isPaired)")
                         val ackData = JSONObject().apply {
                             put("serverDeviceId", securityStore.localDeviceId)
                             put("serverDeviceName", getDeviceDisplayName())
@@ -477,11 +518,14 @@ class MobileCommServer(
                                 data = ackData
                             )
                         )
-                        AppLog.info("Control", "完成 HELLO 握手: $devName ($remoteIp, 已配对=$isPaired)")
+                        currentStage = ConnStage.APPLICATION_HELLO_ACK
+                        AppLog.info("Control", "[$connId] ${ConnStage.APPLICATION_HELLO_ACK} | sent to $devName ($remoteIp)")
                     }
 
                     ControlMessageType.PAIR_REQUEST -> {
-                        handlePairRequest(socket, msg, remoteIp)
+                        currentStage = ConnStage.PAIR_REQUEST_RECEIVED
+                        AppLog.info("Pairing", "[$connId] ${ConnStage.PAIR_REQUEST_RECEIVED} | remote=$remoteIp")
+                        handlePairRequest(connId, socket, msg, remoteIp)
                     }
 
                     ControlMessageType.AUTH_REQUEST -> {
@@ -650,22 +694,26 @@ class MobileCommServer(
                 }
             }
         } catch (_: EOFException) {
-            AppLog.info("Control", "车机连接已关闭 ($remoteIp)")
+            AppLog.info("Control", "[$connId] 对端正常关闭控制通道 (stage=$currentStage, remote=$remoteIp)")
         } catch (e: IncompatibleProtocolVersionException) {
-            AppLog.warn("Control", "协议版本不兼容: ${e.message}")
+            AppLog.error("Control", TlsDiagnostics.formatExceptionDetail(connId, currentStage, "协议版本不兼容关闭", e), e)
             try {
                 sendError(socket, "", "INCOMPATIBLE_VERSION", e.message ?: "协议版本不兼容")
             } catch (_: Exception) {
             }
         } catch (e: ProtocolException) {
-            AppLog.warn("Control", "协议解析异常 ($remoteIp): ${e.message}")
+            AppLog.error("Control", TlsDiagnostics.formatExceptionDetail(connId, currentStage, "协议帧异常关闭", e), e)
             try {
                 sendError(socket, "", "PROTOCOL_ERROR", e.message ?: "协议错误")
             } catch (_: Exception) {
             }
         } catch (e: Exception) {
-            if (running.get()) {
-                AppLog.warn("Control", "控制通道连接中断 ($remoteIp): ${e.message}")
+            if (running.get() && currentStage != ConnStage.TLS_HANDSHAKE_FAILED) {
+                AppLog.error(
+                    "Control",
+                    TlsDiagnostics.formatExceptionDetail(connId, currentStage, "控制通道异常中断(remote=$remoteIp)", e),
+                    e
+                )
             }
         } finally {
             closeQuietly(socket)
@@ -675,7 +723,7 @@ class MobileCommServer(
         }
     }
 
-    private suspend fun handlePairRequest(socket: SSLSocket, msg: ControlMessage, remoteIp: String) {
+    private suspend fun handlePairRequest(connId: String, socket: SSLSocket, msg: ControlMessage, remoteIp: String) {
         val devId = msg.data.optString("deviceId", "")
         val devName = msg.data.optString("deviceName", "车机设备")
         val code = msg.data.optString("pairingCode", "")
@@ -709,7 +757,7 @@ class MobileCommServer(
             remoteIp = remoteIp,
             certFingerprintShort = PairingSecurity.shortFingerprint(serverCertSha256Hex)
         )
-        AppLog.info("Pairing", "车机 $devName ($remoteIp) 配对码已通过，等待手机端用户确认")
+        AppLog.info("Pairing", "[$connId] ${ConnStage.PAIR_CONFIRM_SHOWN} | device=$devName ($remoteIp) 等待手机端用户确认")
         emitSnapshot()
 
         val approved = withTimeoutOrNull(45_000L) { deferred.await() } ?: false

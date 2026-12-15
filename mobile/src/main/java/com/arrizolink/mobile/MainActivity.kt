@@ -1,8 +1,11 @@
 package com.arrizolink.mobile
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -13,37 +16,69 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.arrizolink.protocol.ConnectionState
+import com.arrizolink.protocol.ProtocolConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var securityStore: MobileSecurityStore
+
     private var latestReport: DiagnosticReport? = null
+    private var latestNetworkSnapshot: MobileNetworkSnapshot? = null
+    private var latestServerSnapshot: ServerSnapshot = MobileLinkService.latestSnapshot
     private var pendingSafContent: String? = null
 
     private lateinit var rootContainer: View
     private lateinit var panelHome: View
+    private lateinit var panelPerfTest: View
     private lateinit var panelDiagnostics: View
     private lateinit var panelLogs: View
     private lateinit var panelSettings: View
 
     private lateinit var btnTabHome: Button
+    private lateinit var btnTabPerf: Button
     private lateinit var btnTabDiagnostics: Button
     private lateinit var btnTabLogs: Button
     private lateinit var btnTabSettings: Button
 
-    private lateinit var tvHomeSummary: TextView
+    private lateinit var cardPendingPairing: View
+    private lateinit var tvPendingPairingInfo: TextView
+    private lateinit var tvConnectionStatus: TextView
+    private lateinit var tvNetworkCandidates: TextView
+    private lateinit var tvPairingCodeDisplay: TextView
+    private lateinit var tvTrustedDevices: TextView
+    private lateinit var tvSessionMetrics: TextView
+    private lateinit var tvPerfTestSummary: TextView
+
     private lateinit var tvDiagnosticsReport: TextView
     private lateinit var tvExportHint: TextView
     private lateinit var tvLogContent: TextView
     private lateinit var scrollLogs: ScrollView
     private lateinit var etDeviceName: EditText
+    private lateinit var etControlPort: EditText
+    private lateinit var etDataPort: EditText
+    private lateinit var etDiscoveryPort: EditText
     private lateinit var rgVideoPreset: RadioGroup
+
+    private val requestNotifPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            AppLog.warn("Perm", "未授予通知权限，前台服务通知可能不可见")
+        }
+        startLinkServiceNow()
+    }
 
     private val createJsonDocLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -53,7 +88,7 @@ class MainActivity : AppCompatActivity() {
         if (uri != null && content != null) {
             ReportExporter.writeToUri(this, uri, content)
                 .onSuccess {
-                    AppLog.info("Export", "已通过文件选择器保存 JSON: $uri")
+                    AppLog.info("Export", "已通过文件选择器保存 JSON")
                     tvExportHint.text = "已通过系统文件选择器保存 JSON 报告"
                     Toast.makeText(this, "JSON 报告已保存", Toast.LENGTH_SHORT).show()
                 }
@@ -72,7 +107,7 @@ class MainActivity : AppCompatActivity() {
         if (uri != null && content != null) {
             ReportExporter.writeToUri(this, uri, content)
                 .onSuccess {
-                    AppLog.info("Export", "已通过文件选择器保存 TXT: $uri")
+                    AppLog.info("Export", "已通过文件选择器保存 TXT")
                     tvExportHint.text = "已通过系统文件选择器保存 TXT 报告"
                     Toast.makeText(this, "TXT 报告已保存", Toast.LENGTH_SHORT).show()
                 }
@@ -86,6 +121,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        securityStore = MobileSecurityStore(this)
 
         bindViews()
         setupNavigation()
@@ -98,14 +134,23 @@ class MainActivity : AppCompatActivity() {
                 scrollLogs.post { scrollLogs.fullScroll(View.FOCUS_DOWN) }
             }
         }
-        AppLog.info("App", "ArrizoLink 手机端启动 (${BuildConfig.VERSION_NAME})")
+        MobileLinkService.stateListener = { snapshot ->
+            runOnUiThread {
+                latestServerSnapshot = snapshot
+                renderServerState(snapshot)
+            }
+        }
 
-        // 等待根布局完成测量后再执行首次检测，确保 Window 尺寸准确
+        AppLog.info("App", "ArrizoLink 手机端启动 (${BuildConfig.VERSION_NAME}, P02)")
+        renderServerState(MobileLinkService.latestSnapshot)
+        refreshNetworkInfo()
+
         rootContainer.post { runDiagnostics() }
     }
 
     override fun onDestroy() {
         AppLog.setListener(null)
+        MobileLinkService.stateListener = null
         uiScope.cancel()
         super.onDestroy()
     }
@@ -113,104 +158,186 @@ class MainActivity : AppCompatActivity() {
     private fun bindViews() {
         rootContainer = findViewById(R.id.rootContainer)
         panelHome = findViewById(R.id.panelHome)
+        panelPerfTest = findViewById(R.id.panelPerfTest)
         panelDiagnostics = findViewById(R.id.panelDiagnostics)
         panelLogs = findViewById(R.id.panelLogs)
         panelSettings = findViewById(R.id.panelSettings)
 
         btnTabHome = findViewById(R.id.btnTabHome)
+        btnTabPerf = findViewById(R.id.btnTabPerf)
         btnTabDiagnostics = findViewById(R.id.btnTabDiagnostics)
         btnTabLogs = findViewById(R.id.btnTabLogs)
         btnTabSettings = findViewById(R.id.btnTabSettings)
 
-        tvHomeSummary = findViewById(R.id.tvHomeSummary)
+        cardPendingPairing = findViewById(R.id.cardPendingPairing)
+        tvPendingPairingInfo = findViewById(R.id.tvPendingPairingInfo)
+        tvConnectionStatus = findViewById(R.id.tvConnectionStatus)
+        tvNetworkCandidates = findViewById(R.id.tvNetworkCandidates)
+        tvPairingCodeDisplay = findViewById(R.id.tvPairingCodeDisplay)
+        tvTrustedDevices = findViewById(R.id.tvTrustedDevices)
+        tvSessionMetrics = findViewById(R.id.tvSessionMetrics)
+        tvPerfTestSummary = findViewById(R.id.tvPerfTestSummary)
+
         tvDiagnosticsReport = findViewById(R.id.tvDiagnosticsReport)
         tvExportHint = findViewById(R.id.tvExportHint)
         tvLogContent = findViewById(R.id.tvLogContent)
         scrollLogs = findViewById(R.id.scrollLogs)
         etDeviceName = findViewById(R.id.etDeviceName)
+        etControlPort = findViewById(R.id.etControlPort)
+        etDataPort = findViewById(R.id.etDataPort)
+        etDiscoveryPort = findViewById(R.id.etDiscoveryPort)
         rgVideoPreset = findViewById(R.id.rgVideoPreset)
     }
 
     private fun setupNavigation() {
         btnTabHome.setOnClickListener { switchTab(0) }
-        btnTabDiagnostics.setOnClickListener { switchTab(1) }
-        btnTabLogs.setOnClickListener { switchTab(2) }
-        btnTabSettings.setOnClickListener { switchTab(3) }
+        btnTabPerf.setOnClickListener { switchTab(1) }
+        btnTabDiagnostics.setOnClickListener { switchTab(2) }
+        btnTabLogs.setOnClickListener { switchTab(3) }
+        btnTabSettings.setOnClickListener { switchTab(4) }
     }
 
     private fun switchTab(index: Int) {
         panelHome.visibility = if (index == 0) View.VISIBLE else View.GONE
-        panelDiagnostics.visibility = if (index == 1) View.VISIBLE else View.GONE
-        panelLogs.visibility = if (index == 2) View.VISIBLE else View.GONE
-        panelSettings.visibility = if (index == 3) View.VISIBLE else View.GONE
+        panelPerfTest.visibility = if (index == 1) View.VISIBLE else View.GONE
+        panelDiagnostics.visibility = if (index == 2) View.VISIBLE else View.GONE
+        panelLogs.visibility = if (index == 3) View.VISIBLE else View.GONE
+        panelSettings.visibility = if (index == 4) View.VISIBLE else View.GONE
 
         val activeColor = ContextCompat.getColor(this, R.color.accent_blue)
         val idleColor = ContextCompat.getColor(this, R.color.text_secondary)
-        val tabs = listOf(btnTabHome, btnTabDiagnostics, btnTabLogs, btnTabSettings)
+        val tabs = listOf(btnTabHome, btnTabPerf, btnTabDiagnostics, btnTabLogs, btnTabSettings)
         tabs.forEachIndexed { idx, btn ->
             btn.setTextColor(if (idx == index) activeColor else idleColor)
         }
     }
 
     private fun setupActions() {
-        findViewById<Button>(R.id.btnConnectPlaceholder).setOnClickListener {
-            AppLog.warn("Home", "点击连接车机：当前为 P01 阶段，无线通信将在 P02 实现")
-            Toast.makeText(this, "无线连接功能将在 P02 阶段实现", Toast.LENGTH_SHORT).show()
+        findViewById<Button>(R.id.btnStartServer).setOnClickListener {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                startLinkServiceNow()
+            }
         }
-
-        findViewById<Button>(R.id.btnCastPlaceholder).setOnClickListener {
-            AppLog.warn("Home", "点击开始投屏：当前为 P01 阶段，屏幕采集与传输将在 P03 实现")
-            Toast.makeText(this, "投屏功能将在 P03 阶段实现", Toast.LENGTH_SHORT).show()
+        findViewById<Button>(R.id.btnStopServer).setOnClickListener {
+            MobileLinkService.stopService(this)
         }
-
-        findViewById<Button>(R.id.btnQuickRefresh).setOnClickListener { runDiagnostics() }
-        findViewById<Button>(R.id.btnGoDiagnostics).setOnClickListener { switchTab(1) }
-        findViewById<Button>(R.id.btnRunDetect).setOnClickListener { runDiagnostics() }
-
-        findViewById<Button>(R.id.btnCopyReport).setOnClickListener {
-            val report = latestReport ?: return@setOnClickListener
-            if (ReportExporter.copyToClipboard(this, "ArrizoLinkMobileReport", report.toReadableText())) {
-                AppLog.info("Export", "已复制文本检测报告到剪贴板")
-                Toast.makeText(this, "检测报告已复制", Toast.LENGTH_SHORT).show()
+        findViewById<Button>(R.id.btnRefreshNet).setOnClickListener {
+            refreshNetworkInfo()
+        }
+        findViewById<Button>(R.id.btnCopyAddress).setOnClickListener {
+            val ip = latestNetworkSnapshot?.primaryIp
+            val port = readPort(etControlPort, ProtocolConfig.DEFAULT_CONTROL_PORT)
+            if (ip.isNullOrBlank()) {
+                Toast.makeText(this, "未检测到可用 IPv4 地址", Toast.LENGTH_SHORT).show()
+            } else {
+                ReportExporter.copyToClipboard(this, "ArrizoLinkAddress", "$ip:$port")
+                Toast.makeText(this, "已复制: $ip:$port", Toast.LENGTH_SHORT).show()
             }
         }
 
+        findViewById<Button>(R.id.btnGeneratePairCode).setOnClickListener {
+            val server = MobileLinkService.activeServerInstance
+            if (server == null || !server.isRunning()) {
+                Toast.makeText(this, "请先启动连接服务", Toast.LENGTH_SHORT).show()
+            } else {
+                server.issuePairingCode()
+            }
+        }
+        findViewById<Button>(R.id.btnApprovePairing).setOnClickListener {
+            MobileLinkService.activeServerInstance?.respondToPendingPairing(true)
+        }
+        findViewById<Button>(R.id.btnRejectPairing).setOnClickListener {
+            MobileLinkService.activeServerInstance?.respondToPendingPairing(false)
+        }
+        findViewById<Button>(R.id.btnDisconnectClient).setOnClickListener {
+            MobileLinkService.activeServerInstance?.disconnectCurrentClient()
+        }
+        findViewById<Button>(R.id.btnClearTrustedDevices).setOnClickListener {
+            securityStore.clearAllTrustedDevices()
+            MobileLinkService.activeServerInstance?.disconnectCurrentClient()
+            AppLog.info("Security", "已清空全部已配对车机记录")
+            renderServerState(latestServerSnapshot)
+            Toast.makeText(this, "已解除全部车机信任", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.btnGoPerfTest).setOnClickListener { switchTab(1) }
+
+        // 通信测试页按钮
+        findViewById<Button>(R.id.btnSendTestMsg).setOnClickListener {
+            val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+            MobileLinkService.activeServerInstance?.sendTestMessage("来自手机端测试消息 ($ts)")
+                ?: Toast.makeText(this, "请先启动服务并连接车机", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.btnRtt20).setOnClickListener {
+            MobileLinkService.activeServerInstance?.startRttTest(20)
+                ?: Toast.makeText(this, "请先启动服务并连接车机", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.btnRtt100).setOnClickListener {
+            MobileLinkService.activeServerInstance?.startRttTest(100)
+                ?: Toast.makeText(this, "请先启动服务并连接车机", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.btnStopTests).setOnClickListener {
+            MobileLinkService.activeServerInstance?.stopRttTest()
+            MobileLinkService.activeServerInstance?.stopSpeedTest()
+        }
+        findViewById<Button>(R.id.btnCopyPerfReport).setOnClickListener {
+            ReportExporter.copyToClipboard(this, "ArrizoLinkMobilePerf", buildPerfReportText())
+            Toast.makeText(this, "通信测试报告已复制", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.btnExportPerfJson).setOnClickListener {
+            val name = ReportExporter.buildDefaultFileName("arrizolink_mobile_p02_comm", "json")
+            ReportExporter.saveToAppDirectory(this, name, buildPerfReportJson())
+                .onSuccess {
+                    AppLog.info("Export", "手机端 P02 通信 JSON 已保存: ${it.absolutePath}")
+                    Toast.makeText(this, "已导出至 ${it.name}", Toast.LENGTH_SHORT).show()
+                }
+                .onFailure { Toast.makeText(this, "导出失败: ${it.message}", Toast.LENGTH_LONG).show() }
+        }
+        findViewById<Button>(R.id.btnExportPerfTxt).setOnClickListener {
+            val name = ReportExporter.buildDefaultFileName("arrizolink_mobile_p02_comm", "txt")
+            ReportExporter.saveToAppDirectory(this, name, buildPerfReportText())
+                .onSuccess {
+                    AppLog.info("Export", "手机端 P02 通信 TXT 已保存: ${it.absolutePath}")
+                    Toast.makeText(this, "已导出至 ${it.name}", Toast.LENGTH_SHORT).show()
+                }
+                .onFailure { Toast.makeText(this, "导出失败: ${it.message}", Toast.LENGTH_LONG).show() }
+        }
+
+        // P01 能力检测页按钮
+        findViewById<Button>(R.id.btnRunDetect).setOnClickListener { runDiagnostics() }
+        findViewById<Button>(R.id.btnCopyReport).setOnClickListener {
+            val report = latestReport ?: return@setOnClickListener
+            if (ReportExporter.copyToClipboard(this, "ArrizoLinkMobileReport", report.toReadableText())) {
+                Toast.makeText(this, "检测报告已复制", Toast.LENGTH_SHORT).show()
+            }
+        }
         findViewById<Button>(R.id.btnExportJsonApp).setOnClickListener {
             val report = latestReport ?: return@setOnClickListener
             val name = ReportExporter.buildDefaultFileName("arrizolink_mobile_report", "json")
             ReportExporter.saveToAppDirectory(this, name, report.toJsonString())
-                .onSuccess { file ->
-                    AppLog.info("Export", "JSON 报告已保存: ${file.absolutePath}")
-                    tvExportHint.text = "JSON 已保存至: ${file.absolutePath}"
+                .onSuccess {
+                    tvExportHint.text = "JSON 已保存至: ${it.absolutePath}"
                     Toast.makeText(this, "JSON 导出成功", Toast.LENGTH_SHORT).show()
                 }
-                .onFailure {
-                    AppLog.error("Export", "JSON 导出失败", it)
-                    Toast.makeText(this, "导出失败: ${it.message}", Toast.LENGTH_LONG).show()
-                }
         }
-
         findViewById<Button>(R.id.btnExportTxtApp).setOnClickListener {
             val report = latestReport ?: return@setOnClickListener
             val name = ReportExporter.buildDefaultFileName("arrizolink_mobile_report", "txt")
             ReportExporter.saveToAppDirectory(this, name, report.toReadableText())
-                .onSuccess { file ->
-                    AppLog.info("Export", "TXT 报告已保存: ${file.absolutePath}")
-                    tvExportHint.text = "TXT 已保存至: ${file.absolutePath}"
+                .onSuccess {
+                    tvExportHint.text = "TXT 已保存至: ${it.absolutePath}"
                     Toast.makeText(this, "TXT 导出成功", Toast.LENGTH_SHORT).show()
                 }
-                .onFailure {
-                    AppLog.error("Export", "TXT 导出失败", it)
-                    Toast.makeText(this, "导出失败: ${it.message}", Toast.LENGTH_LONG).show()
-                }
         }
-
         findViewById<Button>(R.id.btnExportJsonSaf).setOnClickListener {
             val report = latestReport ?: return@setOnClickListener
             pendingSafContent = report.toJsonString()
             createJsonDocLauncher.launch(ReportExporter.buildDefaultFileName("arrizolink_mobile_report", "json"))
         }
-
         findViewById<Button>(R.id.btnExportTxtSaf).setOnClickListener {
             val report = latestReport ?: return@setOnClickListener
             pendingSafContent = report.toReadableText()
@@ -218,60 +345,173 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btnCopyLogs).setOnClickListener {
-            if (ReportExporter.copyToClipboard(this, "ArrizoLinkMobileLogs", AppLog.getAllText())) {
-                Toast.makeText(this, "运行日志已复制", Toast.LENGTH_SHORT).show()
+            ReportExporter.copyToClipboard(this, "ArrizoLinkMobileLogs", AppLog.getAllText())
+            Toast.makeText(this, "运行日志已复制", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.btnClearLogs).setOnClickListener { AppLog.clear() }
+        findViewById<Button>(R.id.btnSaveSettings).setOnClickListener { saveSettings() }
+    }
+
+    private fun startLinkServiceNow() {
+        val ctrlPort = readPort(etControlPort, ProtocolConfig.DEFAULT_CONTROL_PORT)
+        val dataPort = readPort(etDataPort, ProtocolConfig.DEFAULT_DATA_PORT)
+        val discPort = readPort(etDiscoveryPort, ProtocolConfig.DEFAULT_DISCOVERY_PORT)
+        MobileLinkService.startService(this, ctrlPort, dataPort, discPort)
+        refreshNetworkInfo()
+    }
+
+    private fun refreshNetworkInfo() {
+        uiScope.launch {
+            val snap = withContext(Dispatchers.IO) { NetworkHelper.inspect(this@MainActivity) }
+            latestNetworkSnapshot = snap
+            val lines = if (snap.candidates.isEmpty()) {
+                "当前网络：${snap.activeNetworkSummary}\n候选 IPv4：未检测到（请开启手机个人热点或连接局域网 Wi-Fi）"
+            } else {
+                buildString {
+                    appendLine("当前网络：${snap.activeNetworkSummary}")
+                    appendLine("候选 IPv4 地址（车机端手动连接可任选其一）：")
+                    snap.candidates.forEach { appendLine("• ${it.displayLabel()}") }
+                }.trimEnd()
             }
-        }
-
-        findViewById<Button>(R.id.btnClearLogs).setOnClickListener {
-            AppLog.clear()
-        }
-
-        findViewById<Button>(R.id.btnSaveSettings).setOnClickListener {
-            saveSettings()
+            tvNetworkCandidates.text = lines
         }
     }
 
-    private fun runDiagnostics() {
-        AppLog.info("Diag", "开始执行手机端设备能力检测...")
-        tvHomeSummary.text = "正在检测本机硬件、网络与 H.264 编码器能力..."
-        tvDiagnosticsReport.text = "正在采集设备能力信息..."
+    private fun renderServerState(s: ServerSnapshot) {
+        tvConnectionStatus.text = buildString {
+            appendLine("服务状态：${if (s.running) "运行中 (TLS 加密)" else "已停止"} | 会话：${s.connectionState.displayName}")
+            appendLine("端口：控制 ${s.controlPort} / 数据 ${s.dataPort} / 发现 UDP ${s.discoveryPort}")
+            if (s.certFingerprintShort.isNotBlank()) {
+                append("TLS 证书短指纹：${s.certFingerprintShort}")
+            }
+            if (!s.lastError.isNullOrBlank()) {
+                append("\n最近提示：${s.lastError}")
+            }
+        }
 
+        val pending = s.pendingPairing
+        if (pending != null) {
+            cardPendingPairing.visibility = View.VISIBLE
+            tvPendingPairingInfo.text =
+                "设备名称：${pending.deviceName}\n来源 IP：${pending.remoteIp}\nTLS 证书指纹：${pending.certFingerprintShort}\n请确认该车机为你本人车辆后再点击信任。"
+        } else {
+            cardPendingPairing.visibility = View.GONE
+        }
+
+        tvPairingCodeDisplay.text = if (!s.activePairingCode.isNullOrBlank()) {
+            "短时配对码：${s.activePairingCode}（剩余 ${s.pairingCodeTtlSec}s，仅用于首次配对）"
+        } else {
+            "短时配对码：未生成或已过期（首次连接时点击下方生成）"
+        }
+
+        val trustedList = securityStore.listTrustedDevices()
+        tvTrustedDevices.text = if (trustedList.isEmpty()) {
+            "已配对可信车机：无"
+        } else {
+            buildString {
+                appendLine("已配对可信车机（Keystore 加密存储，共 ${trustedList.size} 台）：")
+                trustedList.forEach { d ->
+                    val status = if (s.connectedDeviceId == d.deviceId && s.connectionState == ConnectionState.CONNECTED) "在线" else "离线"
+                    val timeStr = if (d.lastConnectedAtMs > 0) SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date(d.lastConnectedAtMs)) else "-"
+                    appendLine("• ${d.deviceName} [$status] | ID=${d.deviceId} | IP=${d.lastIp} | 最近=$timeStr")
+                }
+            }.trimEnd()
+        }
+
+        tvSessionMetrics.text = if (s.connectionState == ConnectionState.CONNECTED) {
+            val durSec = if (s.connectedSinceElapsedMs > 0) (SystemClock.elapsedRealtime() - s.connectedSinceElapsedMs) / 1000L else 0L
+            val hbAgo = if (s.lastHeartbeatMs > 0) (SystemClock.elapsedRealtime() - s.lastHeartbeatMs) / 1000L else -1L
+            buildString {
+                appendLine("当前连接车机：${s.connectedDeviceName ?: "未知"} (${s.connectedRemoteIp ?: ""})")
+                appendLine("连接持续时长：${durSec}s | 当前 RTT：${String.format(Locale.US, "%.1f", s.lastRttMs)} ms")
+                appendLine("最近心跳：${if (hbAgo >= 0) "${hbAgo}s 前" else "无"}")
+                append("累计流量：发送 ${DiagnosticReport.formatBytes(s.bytesSent)} / 接收 ${DiagnosticReport.formatBytes(s.bytesReceived)}")
+            }
+        } else {
+            "当前无已连接车机 | 累计流量：发送 ${DiagnosticReport.formatBytes(s.bytesSent)} / 接收 ${DiagnosticReport.formatBytes(s.bytesReceived)}"
+        }
+
+        tvPerfTestSummary.text = buildPerfReportText()
+    }
+
+    private fun buildPerfReportText(): String {
+        val s = latestServerSnapshot
+        return buildString {
+            appendLine("=== ArrizoLink P02 手机端通信测试摘要 ===")
+            appendLine("时间: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())}")
+            appendLine("连接状态: ${s.connectionState.displayName} | 车机: ${s.connectedDeviceName ?: "无"} (${s.connectedRemoteIp ?: "-"})")
+            appendLine("累计字节: 发送 ${s.bytesSent} B / 接收 ${s.bytesReceived} B")
+            appendLine()
+            val rtt = s.lastRttSummary
+            if (rtt != null) {
+                appendLine("[RTT 延迟测试]")
+                appendLine("成功: ${rtt.successCount}/${rtt.totalSent} (成功率 ${String.format(Locale.US, "%.1f", rtt.successRatePercent)}%, 超时 ${rtt.timeoutCount})")
+                appendLine("Min=${String.format(Locale.US, "%.2f", rtt.minMs)}ms | Avg=${String.format(Locale.US, "%.2f", rtt.avgMs)}ms | P95=${String.format(Locale.US, "%.2f", rtt.p95Ms)}ms | Max=${String.format(Locale.US, "%.2f", rtt.maxMs)}ms")
+            } else {
+                appendLine("[RTT 延迟测试] 尚未执行")
+            }
+            appendLine()
+            val sp = s.lastSpeedTestResult
+            if (sp != null) {
+                appendLine("[吞吐量测试]")
+                appendLine("方向: ${sp.direction} | 目标: ${sp.targetMbps} Mbps | 完成: ${sp.completed}")
+                appendLine("发送端实测: ${String.format(Locale.US, "%.2f", sp.actualSendMbps)} Mbps | 接收端实测: ${String.format(Locale.US, "%.2f", sp.actualReceiveMbps)} Mbps")
+                appendLine("平均: ${String.format(Locale.US, "%.2f", sp.avgMbps)} Mbps | 峰值: ${String.format(Locale.US, "%.2f", sp.peakMbps)} Mbps")
+                appendLine("接收字节: ${sp.receivedBytes} B | 时长: ${sp.durationMs} ms | 序列异常: ${sp.sequenceAnomalies} | CRC 错误: ${sp.crcErrors}")
+                appendLine("测试期间控制通道心跳超时: ${sp.controlHeartbeatTimeoutsDuringTest}")
+            } else {
+                appendLine("[吞吐量测试] 尚未执行（连接后可在车机端发起 2~20Mbps 双向测速）")
+            }
+        }
+    }
+
+    private fun buildPerfReportJson(): String {
+        val s = latestServerSnapshot
+        return JSONObject().apply {
+            put("collectedAt", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
+            put("deviceRole", "mobile")
+            put("connectionState", s.connectionState.name)
+            put("connectedDeviceName", s.connectedDeviceName ?: "")
+            put("bytesSent", s.bytesSent)
+            put("bytesReceived", s.bytesReceived)
+            s.lastRttSummary?.let { rtt ->
+                put("rttTest", JSONObject().apply {
+                    put("totalSent", rtt.totalSent)
+                    put("successCount", rtt.successCount)
+                    put("timeoutCount", rtt.timeoutCount)
+                    put("minMs", rtt.minMs)
+                    put("avgMs", rtt.avgMs)
+                    put("p95Ms", rtt.p95Ms)
+                    put("maxMs", rtt.maxMs)
+                    put("successRatePercent", rtt.successRatePercent)
+                })
+            }
+            s.lastSpeedTestResult?.let { put("speedTest", MobileCommServer.throughputResultToJson(it)) }
+        }.toString(2)
+    }
+
+    private fun runDiagnostics() {
         uiScope.launch {
             val report = withContext(Dispatchers.IO) {
                 DeviceDiagnostics.collect(this@MainActivity, rootContainer)
             }
             latestReport = report
-
-            val avcHwEncoders = report.codecs.count {
-                it.mimeType == "video/avc" && it.isEncoder && it.isHardwareAccelerated
-            }
-            val avcTotalEncoders = report.codecs.count {
-                it.mimeType == "video/avc" && it.isEncoder
-            }
-            val ipSummary = report.network.localIpv4Addresses.firstOrNull() ?: "未获取"
-
-            tvHomeSummary.text = buildString {
-                appendLine("手机型号：${report.system.manufacturer} ${report.system.model}")
-                appendLine("Android 版本：Android ${report.system.androidVersion} (API ${report.system.apiLevel})")
-                appendLine("网络状态：${report.network.activeNetworkType} | Wi-Fi：${report.network.wifiState}")
-                appendLine("本机 IPv4：$ipSummary")
-                appendLine("H.264 编码器声明：硬件 $avcHwEncoders 个 / 共 $avcTotalEncoders 个")
-                append("MediaProjection 服务：${if (report.projectionSupport.serviceAvailable) "系统支持" else "不可用"}")
-            }
-
             tvDiagnosticsReport.text = report.toReadableText()
-            AppLog.info(
-                "Diag",
-                "检测完成：H.264 编码器(硬件 $avcHwEncoders/共 $avcTotalEncoders)，错误 ${report.errors.size} 条"
-            )
         }
+    }
+
+    private fun readPort(editText: EditText, fallback: Int): Int {
+        val parsed = editText.text.toString().trim().toIntOrNull()
+        return if (parsed != null && parsed in 1024..65535) parsed else fallback
     }
 
     private fun loadSettings() {
         val prefs = getSharedPreferences("arrizolink_mobile_prefs", Context.MODE_PRIVATE)
         val defaultName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
         etDeviceName.setText(prefs.getString("device_name", defaultName))
+        etControlPort.setText(prefs.getInt("control_port", ProtocolConfig.DEFAULT_CONTROL_PORT).toString())
+        etDataPort.setText(prefs.getInt("data_port", ProtocolConfig.DEFAULT_DATA_PORT).toString())
+        etDiscoveryPort.setText(prefs.getInt("discovery_port", ProtocolConfig.DEFAULT_DISCOVERY_PORT).toString())
         when (prefs.getString("video_preset", "720p")) {
             "480p" -> rgVideoPreset.check(R.id.rbPreset480p)
             "1080p" -> rgVideoPreset.check(R.id.rbPreset1080p)
@@ -282,6 +522,9 @@ class MainActivity : AppCompatActivity() {
     private fun saveSettings() {
         val prefs = getSharedPreferences("arrizolink_mobile_prefs", Context.MODE_PRIVATE)
         val name = etDeviceName.text.toString().trim().ifEmpty { "${Build.MANUFACTURER} ${Build.MODEL}" }
+        val ctrl = readPort(etControlPort, ProtocolConfig.DEFAULT_CONTROL_PORT)
+        val data = readPort(etDataPort, ProtocolConfig.DEFAULT_DATA_PORT)
+        val disc = readPort(etDiscoveryPort, ProtocolConfig.DEFAULT_DISCOVERY_PORT)
         val preset = when (rgVideoPreset.checkedRadioButtonId) {
             R.id.rbPreset480p -> "480p"
             R.id.rbPreset1080p -> "1080p"
@@ -289,9 +532,12 @@ class MainActivity : AppCompatActivity() {
         }
         prefs.edit()
             .putString("device_name", name)
+            .putInt("control_port", ctrl)
+            .putInt("data_port", data)
+            .putInt("discovery_port", disc)
             .putString("video_preset", preset)
             .apply()
-        AppLog.info("Settings", "已保存设置: 名称=$name, 预设=$preset")
-        Toast.makeText(this, "设置已保存", Toast.LENGTH_SHORT).show()
+        AppLog.info("Settings", "已保存手机端设置: 名称=$name, 端口=$ctrl/$data/$disc")
+        Toast.makeText(this, "设置已保存（重启服务后端口生效）", Toast.LENGTH_SHORT).show()
     }
 }

@@ -1,0 +1,1119 @@
+package com.arrizolink.headunit
+
+import android.content.Context
+import android.os.SystemClock
+import com.arrizolink.protocol.ConnectionState
+import com.arrizolink.protocol.ControlFrameCodec
+import com.arrizolink.protocol.ControlMessage
+import com.arrizolink.protocol.ControlMessageType
+import com.arrizolink.protocol.DataFrameCodec
+import com.arrizolink.protocol.DataFrameType
+import com.arrizolink.protocol.DiscoveredDevice
+import com.arrizolink.protocol.DiscoveryProtocol
+import com.arrizolink.protocol.PairingCaptureTrustManager
+import com.arrizolink.protocol.PairingSecurity
+import com.arrizolink.protocol.PinnedCertTrustManager
+import com.arrizolink.protocol.ProtocolConfig
+import com.arrizolink.protocol.ReconnectPolicy
+import com.arrizolink.protocol.RttStats
+import com.arrizolink.protocol.RttSummary
+import com.arrizolink.protocol.ThroughputCalculator
+import com.arrizolink.protocol.ThroughputResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.EOFException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManager
+
+data class ClientSnapshot(
+    val state: ConnectionState = ConnectionState.DISCONNECTED,
+    val targetHost: String = "",
+    val targetControlPort: Int = ProtocolConfig.DEFAULT_CONTROL_PORT,
+    val targetDataPort: Int = ProtocolConfig.DEFAULT_DATA_PORT,
+    val serverDeviceId: String? = null,
+    val serverDeviceName: String? = null,
+    val paired: Boolean = false,
+    val connectedSinceElapsedMs: Long = 0L,
+    val lastHeartbeatMs: Long = 0L,
+    val lastRttMs: Double = 0.0,
+    val bytesSent: Long = 0L,
+    val bytesReceived: Long = 0L,
+    val currentSendMbps: Double = 0.0,
+    val currentRecvMbps: Double = 0.0,
+    val discoveredDevices: List<DiscoveredDevice> = emptyList(),
+    val discoveryHint: String = "",
+    val lastRttSummary: RttSummary? = null,
+    val lastSpeedTestResult: ThroughputResult? = null,
+    val speedTestRunning: Boolean = false,
+    val rttTestRunning: Boolean = false,
+    val lastError: String? = null
+)
+
+/**
+ * 车机端双通道 TLS 客户端：
+ * - UDP 局域网发现 + 手动 IP 连接
+ * - 首次显式配对（证书指纹绑定 + 6 位短码 + 手机端确认）+ 后续严格证书固定（PinnedCertTrustManager）
+ * - 心跳检测（3s 周期 / 10s 超时）+ 指数退避自动重连（主动断开即停）
+ * - 独立数据通道吞吐量测试（双向 2~20Mbps，10/30/60s）与并发 RTT 测试
+ */
+class HeadunitCommClient(
+    context: Context,
+    private val securityStore: HeadunitSecurityStore,
+    private val onStateChanged: (ClientSnapshot) -> Unit
+) {
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val reconnectPolicy = ReconnectPolicy()
+    private val rttStats = RttStats()
+    private val connectionGeneration = AtomicLong(0L)
+    private val bytesSent = AtomicLong(0L)
+    private val bytesReceived = AtomicLong(0L)
+    private val heartbeatTimeoutsDuringSpeedTest = AtomicInteger(0)
+    private val speedTestStopFlag = AtomicBoolean(false)
+
+    private val writeLock = Any()
+    private val pendingPings = ConcurrentHashMap<String, Long>()
+
+    @Volatile private var controlSocket: SSLSocket? = null
+    @Volatile private var dataSocket: SSLSocket? = null
+    @Volatile private var sessionId: String? = null
+    @Volatile private var dataChannelToken: String? = null
+    @Volatile private var pinnedCertHex: String? = null
+
+    @Volatile private var state = ConnectionState.DISCONNECTED
+    @Volatile private var targetHost = ""
+    @Volatile private var targetControlPort = ProtocolConfig.DEFAULT_CONTROL_PORT
+    @Volatile private var targetDataPort = ProtocolConfig.DEFAULT_DATA_PORT
+    @Volatile private var serverDeviceId: String? = null
+    @Volatile private var serverDeviceName: String? = null
+    @Volatile private var connectedSinceElapsedMs = 0L
+    @Volatile private var lastHeartbeatMs = 0L
+    @Volatile private var lastRttMs = 0.0
+    @Volatile private var currentSendMbps = 0.0
+    @Volatile private var currentRecvMbps = 0.0
+    @Volatile private var discoveredDevices: List<DiscoveredDevice> = emptyList()
+    @Volatile private var discoveryHint = ""
+    @Volatile private var lastRttSummary: RttSummary? = null
+    @Volatile private var lastSpeedTestResult: ThroughputResult? = null
+    @Volatile private var speedTestRunning = false
+    @Volatile private var rttTestRunning = false
+    @Volatile private var lastError: String? = null
+
+    private var connectJob: Job? = null
+    private var heartbeatJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var discoveryJob: Job? = null
+    private var rttTestJob: Job? = null
+    private var speedTestJob: Job? = null
+
+    fun getHeadunitDisplayName(): String {
+        val prefs = appContext.getSharedPreferences("arrizolink_headunit_prefs", Context.MODE_PRIVATE)
+        return prefs.getString("headunit_name", "艾瑞泽8车机")?.ifBlank { "艾瑞泽8车机" } ?: "艾瑞泽8车机"
+    }
+
+    /**
+     * UDP 局域网设备发现（自动发现失败绝不影响手动 IP 连接）。
+     */
+    fun discoverDevices(discoveryPort: Int = ProtocolConfig.DEFAULT_DISCOVERY_PORT) {
+        discoveryJob?.cancel()
+        discoveryJob = scope.launch {
+            val prevState = state
+            if (prevState == ConnectionState.DISCONNECTED || prevState == ConnectionState.ERROR) {
+                state = ConnectionState.DISCOVERING
+            }
+            discoveryHint = "正在通过 UDP 端口 $discoveryPort 搜索局域网内的手机端..."
+            emitSnapshot()
+
+            val netSnap = HeadunitNetworkHelper.inspect(appContext)
+            if (netSnap.localIpv4List.isEmpty()) {
+                discoveryHint = "当前未检测到可用局域网 IPv4（Wi-Fi: ${netSnap.wifiStateText}），请先在车机系统连接手机热点，或直接使用手动 IP 连接。"
+                if (state == ConnectionState.DISCOVERING) state = ConnectionState.DISCONNECTED
+                emitSnapshot()
+                return@launch
+            }
+
+            val found = LinkedHashMap<String, DiscoveredDevice>()
+            var udpSocket: DatagramSocket? = null
+            try {
+                udpSocket = DatagramSocket().apply {
+                    broadcast = true
+                    soTimeout = 450
+                }
+                val probe = DiscoveryProtocol.buildProbeRequest(getHeadunitDisplayName())
+                repeat(2) {
+                    for (bcast in netSnap.broadcastAddresses) {
+                        try {
+                            udpSocket.send(DatagramPacket(probe, probe.size, bcast, discoveryPort))
+                        } catch (_: Exception) {
+                        }
+                    }
+                    delay(200L)
+                }
+
+                val deadline = SystemClock.elapsedRealtime() + 2_200L
+                val buf = ByteArray(DiscoveryProtocol.MAX_PACKET_BYTES)
+                while (isActive && SystemClock.elapsedRealtime() < deadline) {
+                    try {
+                        val packet = DatagramPacket(buf, buf.size)
+                        udpSocket.receive(packet)
+                        val senderIp = packet.address?.hostAddress ?: continue
+                        val dev = DiscoveryProtocol.parseProbeResponse(packet.data, packet.length, senderIp)
+                        if (dev != null) {
+                            found[dev.deviceId] = dev
+                            discoveredDevices = found.values.toList()
+                            emitSnapshot()
+                        }
+                    } catch (_: SocketTimeoutException) {
+                    }
+                }
+            } catch (e: Exception) {
+                AppLog.warn("Discovery", "UDP 搜索异常: ${e.message}")
+            } finally {
+                try { udpSocket?.close() } catch (_: Exception) { }
+            }
+
+            discoveredDevices = found.values.toList()
+            discoveryHint = if (discoveredDevices.isEmpty()) {
+                "未发现手机端。可能原因：1) 手机端服务尚未启动；2) 当前热点或路由器限制了 UDP 广播；3) 不在同一局域网。请直接使用下方“手动 IP 连接”。"
+            } else {
+                "已发现 ${discoveredDevices.size} 台手机设备，点击设备或直接连接。"
+            }
+            if (state == ConnectionState.DISCOVERING) {
+                state = ConnectionState.DISCONNECTED
+            }
+            AppLog.info("Discovery", "UDP 搜索结束: 发现 ${discoveredDevices.size} 台设备")
+            emitSnapshot()
+        }
+    }
+
+    /**
+     * 连接到指定手机端（若提供 6 位配对码则执行首次配对流程，否则使用已保存的可信凭据与固定证书直连）。
+     */
+    fun connect(
+        host: String,
+        controlPort: Int = ProtocolConfig.DEFAULT_CONTROL_PORT,
+        pairingCode: String? = null,
+        expectedServerDeviceId: String? = null
+    ) {
+        val trimmedHost = host.trim()
+        if (trimmedHost.isBlank() || controlPort !in 1..65535) {
+            lastError = "请输入有效的手机 IPv4 地址和端口号"
+            state = ConnectionState.ERROR
+            emitSnapshot()
+            return
+        }
+
+        reconnectJob?.cancel()
+        reconnectJob = null
+        reconnectPolicy.onNewConnectIntent()
+        targetHost = trimmedHost
+        targetControlPort = controlPort
+        lastError = null
+
+        val gen = connectionGeneration.incrementAndGet()
+        closeSocketsOnly()
+        connectJob?.cancel()
+        connectJob = scope.launch {
+            runConnectAndReadLoop(gen, trimmedHost, controlPort, pairingCode?.trim()?.ifBlank { null }, expectedServerDeviceId)
+        }
+    }
+
+    /**
+     * 用户主动断开连接：立即停止自动重连与所有测试任务。
+     */
+    fun disconnect(manual: Boolean = true) {
+        if (manual) {
+            reconnectPolicy.onManualDisconnect()
+        }
+        val gen = connectionGeneration.incrementAndGet()
+        reconnectJob?.cancel()
+        reconnectJob = null
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+        rttTestJob?.cancel()
+        rttTestJob = null
+        speedTestStopFlag.set(true)
+        speedTestJob?.cancel()
+        speedTestJob = null
+        speedTestRunning = false
+        rttTestRunning = false
+
+        val sock = controlSocket
+        val sid = sessionId
+        if (sock != null && sid != null) {
+            scope.launch {
+                try {
+                    sendControlMessage(
+                        sock,
+                        ControlMessage(
+                            type = ControlMessageType.DISCONNECT,
+                            sessionId = sid,
+                            data = JSONObject().put("reason", if (manual) "车机端主动断开" else "会话关闭")
+                        )
+                    )
+                } catch (_: Exception) {
+                } finally {
+                    if (connectionGeneration.get() == gen) {
+                        closeSocketsOnly()
+                    }
+                }
+            }
+        } else {
+            closeSocketsOnly()
+        }
+
+        connectJob?.cancel()
+        connectJob = null
+        state = ConnectionState.DISCONNECTED
+        connectedSinceElapsedMs = 0L
+        currentSendMbps = 0.0
+        currentRecvMbps = 0.0
+        AppLog.info("Client", if (manual) "车机端主动断开连接，已停止自动重连" else "连接已关闭")
+        emitSnapshot()
+    }
+
+    fun destroy() {
+        disconnect(manual = true)
+        discoveryJob?.cancel()
+        scope.cancel()
+    }
+
+    fun sendTestMessage(text: String) {
+        val sock = controlSocket ?: return
+        val sid = sessionId ?: return
+        scope.launch {
+            try {
+                sendControlMessage(
+                    sock,
+                    ControlMessage(
+                        type = ControlMessageType.TEST_MESSAGE,
+                        sessionId = sid,
+                        data = JSONObject().put("text", text)
+                    )
+                )
+                AppLog.info("Control", "已向手机发送测试消息")
+            } catch (e: Exception) {
+                AppLog.error("Control", "发送测试消息失败", e)
+            }
+        }
+    }
+
+    fun startRttTest(count: Int) {
+        val sock = controlSocket
+        val sid = sessionId
+        if (sock == null || sid == null || state != ConnectionState.CONNECTED) {
+            AppLog.warn("RttTest", "当前未建立已认证连接，无法启动 RTT 测试")
+            return
+        }
+        rttTestJob?.cancel()
+        rttStats.reset()
+        rttTestRunning = true
+        emitSnapshot()
+
+        rttTestJob = scope.launch {
+            AppLog.info("RttTest", "开始车机->手机 RTT 测试: 次数=${if (count <= 0) "持续" else count}")
+            var sent = 0
+            while (isActive && sessionId == sid && (count <= 0 || sent < count)) {
+                val msgId = UUID.randomUUID().toString()
+                val startNs = SystemClock.elapsedRealtimeNanos()
+                pendingPings[msgId] = startNs
+                try {
+                    sendControlMessage(
+                        sock,
+                        ControlMessage(
+                            type = ControlMessageType.PING,
+                            messageId = msgId,
+                            sessionId = sid,
+                            data = JSONObject().put("probe", true)
+                        )
+                    )
+                } catch (e: Exception) {
+                    pendingPings.remove(msgId)
+                    AppLog.error("RttTest", "RTT 探针发送失败", e)
+                    break
+                }
+                sent++
+                var waited = 0L
+                while (pendingPings.containsKey(msgId) && waited < 1_500L && isActive) {
+                    delay(15L)
+                    waited += 15L
+                }
+                if (pendingPings.remove(msgId) != null) {
+                    rttStats.recordTimeout()
+                }
+                lastRttSummary = rttStats.snapshot()
+                emitSnapshot()
+                delay(60L)
+            }
+            rttTestRunning = false
+            lastRttSummary = rttStats.snapshot()
+            AppLog.info(
+                "RttTest",
+                "RTT 测试完成: 成功=${lastRttSummary?.successCount}/${lastRttSummary?.totalSent}, 平均=${String.format("%.1f", lastRttSummary?.avgMs ?: 0.0)}ms, P95=${String.format("%.1f", lastRttSummary?.p95Ms ?: 0.0)}ms"
+            )
+            emitSnapshot()
+        }
+    }
+
+    fun stopRttTest() {
+        rttTestJob?.cancel()
+        rttTestJob = null
+        rttTestRunning = false
+        emitSnapshot()
+    }
+
+    /**
+     * 启动独立数据通道吞吐量测试（支持 MOBILE_TO_HEADUNIT 与 HEADUNIT_TO_MOBILE）。
+     */
+    fun startSpeedTest(direction: String, targetMbps: Double, durationSec: Int) {
+        val ctrlSock = controlSocket
+        val sid = sessionId
+        val token = dataChannelToken
+        val certHex = pinnedCertHex
+        if (ctrlSock == null || sid == null || token == null || certHex == null || state != ConnectionState.CONNECTED) {
+            AppLog.warn("SpeedTest", "当前未认证连接，无法启动吞吐量测试")
+            return
+        }
+        speedTestJob?.cancel()
+        speedTestStopFlag.set(false)
+        heartbeatTimeoutsDuringSpeedTest.set(0)
+        speedTestRunning = true
+        currentSendMbps = 0.0
+        currentRecvMbps = 0.0
+        emitSnapshot()
+
+        speedTestJob = scope.launch {
+            AppLog.info("SpeedTest", "启动吞吐量测试: 方向=$direction, 目标=${targetMbps}Mbps, 时长=${durationSec}s")
+            var ds: SSLSocket? = null
+            try {
+                // 1. 先通过控制通道通知手机端准备
+                sendControlMessage(
+                    ctrlSock,
+                    ControlMessage(
+                        type = ControlMessageType.SPEED_TEST_START,
+                        sessionId = sid,
+                        data = JSONObject().apply {
+                            put("direction", direction)
+                            put("targetMbps", targetMbps)
+                            put("durationSec", durationSec)
+                        }
+                    )
+                )
+
+                // 2. 建立独立数据通道 TLS 连接（使用相同固定证书指纹校验）
+                ds = openTlsSocket(targetHost, targetDataPort, PinnedCertTrustManager(certHex))
+                dataSocket = ds
+                val authBytes = "$sid|$token".toByteArray(Charsets.UTF_8)
+                DataFrameCodec.writeFrame(ds.outputStream, DataFrameType.AUTH, 0, SystemClock.elapsedRealtimeNanos(), authBytes)
+                val authAck = DataFrameCodec.readFrame(ds.inputStream)
+                if (authAck.frameType != DataFrameType.AUTH_OK) {
+                    throw IllegalStateException("数据通道会话认证被手机端拒绝")
+                }
+
+                // 3. 按方向执行二进制收发测试（测试期间控制通道心跳继续运行）
+                if (direction == "MOBILE_TO_HEADUNIT") {
+                    runHeadunitReceiveSpeedTest(ds, ctrlSock, sid, targetMbps, durationSec)
+                } else {
+                    runHeadunitSendSpeedTest(ds, targetMbps, durationSec)
+                }
+            } catch (e: Exception) {
+                AppLog.error("SpeedTest", "吞吐量测试异常", e)
+                lastError = "吞吐量测试异常: ${e.message}"
+            } finally {
+                closeQuietly(ds)
+                if (dataSocket === ds) dataSocket = null
+                speedTestRunning = false
+                currentSendMbps = 0.0
+                currentRecvMbps = 0.0
+                emitSnapshot()
+            }
+        }
+    }
+
+    fun stopSpeedTest() {
+        speedTestStopFlag.set(true)
+        speedTestJob?.cancel()
+        speedTestJob = null
+        speedTestRunning = false
+        closeQuietly(dataSocket)
+        dataSocket = null
+        val sock = controlSocket
+        val sid = sessionId
+        if (sock != null && sid != null) {
+            scope.launch {
+                try {
+                    sendControlMessage(sock, ControlMessage(type = ControlMessageType.SPEED_TEST_STOP, sessionId = sid))
+                } catch (_: Exception) {
+                }
+            }
+        }
+        emitSnapshot()
+    }
+
+    private suspend fun runConnectAndReadLoop(
+        gen: Long,
+        host: String,
+        port: Int,
+        pairingCode: String?,
+        expectedServerDeviceId: String?
+    ) {
+        val trustedCandidate = if (expectedServerDeviceId != null) {
+            securityStore.findByDeviceId(expectedServerDeviceId)
+        } else {
+            securityStore.listTrustedMobiles().firstOrNull { it.lastHostIp == host }
+                ?: securityStore.findMostRecent()
+        }
+
+        val isPairingAttempt = !pairingCode.isNullOrBlank()
+        if (!isPairingAttempt && trustedCandidate == null) {
+            if (connectionGeneration.get() == gen) {
+                state = ConnectionState.ERROR
+                lastError = "尚未与该手机配对，请先在手机端生成 6 位配对码并在此输入完成首次配对"
+                emitSnapshot()
+            }
+            return
+        }
+
+        state = if (isPairingAttempt) ConnectionState.PAIRING else ConnectionState.CONNECTING
+        emitSnapshot()
+
+        val captureTm = if (isPairingAttempt) PairingCaptureTrustManager() else null
+        val tm: TrustManager = captureTm ?: PinnedCertTrustManager(trustedCandidate!!.serverCertSha256Hex)
+
+        var sock: SSLSocket? = null
+        try {
+            sock = openTlsSocket(host, port, tm)
+            if (connectionGeneration.get() != gen) {
+                closeQuietly(sock)
+                return
+            }
+            controlSocket = sock
+            val input = sock.inputStream
+
+            // 1. 发送 HELLO
+            sendControlMessage(
+                sock,
+                ControlMessage(
+                    type = ControlMessageType.HELLO,
+                    data = JSONObject().apply {
+                        put("deviceId", securityStore.localDeviceId)
+                        put("deviceName", getHeadunitDisplayName())
+                        put("platform", "Android 10 Headunit")
+                    }
+                )
+            )
+            val helloAck = ControlFrameCodec.readMessage(input)
+            if (helloAck.type != ControlMessageType.HELLO_ACK) {
+                throw IllegalStateException("握手失败，收到非预期响应: ${helloAck.type}")
+            }
+            val srvDeviceId = helloAck.data.optString("serverDeviceId", "")
+            val srvName = helloAck.data.optString("serverDeviceName", "ArrizoLink 手机")
+            val challenge = helloAck.data.optString("challenge", "")
+            targetDataPort = helloAck.data.optInt("dataPort", ProtocolConfig.DEFAULT_DATA_PORT)
+            serverDeviceId = srvDeviceId
+            serverDeviceName = srvName
+
+            // 2. 首次配对流程（需要手机端用户显式确认）
+            var activeTrusted = securityStore.findByDeviceId(srvDeviceId)
+            if (isPairingAttempt) {
+                val seenFp = captureTm?.capturedSha256Hex
+                    ?: throw IllegalStateException("未捕获服务端 TLS 证书指纹")
+                state = ConnectionState.PAIRING
+                emitSnapshot()
+                AppLog.info("Pairing", "已发起首次配对请求，请在手机端点击确认...")
+                sendControlMessage(
+                    sock,
+                    ControlMessage(
+                        type = ControlMessageType.PAIR_REQUEST,
+                        data = JSONObject().apply {
+                            put("deviceId", securityStore.localDeviceId)
+                            put("deviceName", getHeadunitDisplayName())
+                            put("pairingCode", pairingCode)
+                            put("seenCertFingerprint", seenFp)
+                        }
+                    )
+                )
+                // 等待手机端用户点击确认（最长 50s）
+                sock.soTimeout = 50_000
+                val pairResp = ControlFrameCodec.readMessage(input)
+                sock.soTimeout = ProtocolConfig.HEARTBEAT_TIMEOUT_MS.toInt() + 2_000
+                if (pairResp.type != ControlMessageType.PAIR_RESPONSE || !pairResp.data.optBoolean("accepted", false)) {
+                    val reason = pairResp.data.optString("reason", "手机端拒绝配对")
+                    throw IllegalStateException("配对未通过: $reason")
+                }
+                val newToken = pairResp.data.getString("deviceToken")
+                val confirmedFp = pairResp.data.getString("serverCertFingerprint")
+                if (!confirmedFp.equals(seenFp, ignoreCase = true)) {
+                    throw IllegalStateException("服务端回传证书指纹不一致，中止信任建立")
+                }
+                val now = System.currentTimeMillis()
+                activeTrusted = TrustedMobile(
+                    serverDeviceId = srvDeviceId,
+                    serverDeviceName = srvName,
+                    deviceToken = newToken,
+                    serverCertSha256Hex = confirmedFp,
+                    lastHostIp = host,
+                    lastControlPort = port,
+                    pairedAtMs = now,
+                    lastConnectedAtMs = now
+                )
+                securityStore.saveTrustedMobile(activeTrusted)
+                AppLog.info("Pairing", "首次配对成功，已使用 Keystore 加密保存手机信任凭据与证书指纹")
+            }
+
+            val trusted = activeTrusted
+                ?: throw IllegalStateException("未找到该手机的本地信任凭据，请先完成首次配对")
+
+            // 3. 挑战-应答 HMAC-SHA256 身份认证
+            state = ConnectionState.AUTHENTICATING
+            emitSnapshot()
+            val nonce = PairingSecurity.generateNonce()
+            val hmac = PairingSecurity.computeAuthHmac(
+                deviceToken = trusted.deviceToken,
+                challenge = challenge,
+                deviceId = securityStore.localDeviceId,
+                nonce = nonce
+            )
+            sendControlMessage(
+                sock,
+                ControlMessage(
+                    type = ControlMessageType.AUTH_REQUEST,
+                    data = JSONObject().apply {
+                        put("deviceId", securityStore.localDeviceId)
+                        put("deviceName", getHeadunitDisplayName())
+                        put("nonce", nonce)
+                        put("hmac", hmac)
+                    }
+                )
+            )
+            val authResp = ControlFrameCodec.readMessage(input)
+            if (authResp.type != ControlMessageType.AUTH_RESPONSE || !authResp.data.optBoolean("authenticated", false)) {
+                val reason = authResp.data.optString("reason", "身份认证被拒绝")
+                throw IllegalStateException(reason)
+            }
+
+            sessionId = authResp.data.getString("sessionId")
+            dataChannelToken = authResp.data.getString("dataChannelToken")
+            targetDataPort = authResp.data.optInt("dataPort", targetDataPort)
+            pinnedCertHex = trusted.serverCertSha256Hex
+            connectedSinceElapsedMs = SystemClock.elapsedRealtime()
+            lastHeartbeatMs = SystemClock.elapsedRealtime()
+            state = ConnectionState.CONNECTED
+            lastError = null
+            reconnectPolicy.onConnected()
+
+            securityStore.saveTrustedMobile(
+                trusted.copy(
+                    serverDeviceName = srvName,
+                    lastHostIp = host,
+                    lastControlPort = port,
+                    lastConnectedAtMs = System.currentTimeMillis()
+                )
+            )
+
+            // 上报车机基础信息
+            sendControlMessage(
+                sock,
+                ControlMessage(
+                    type = ControlMessageType.DEVICE_INFO,
+                    sessionId = sessionId ?: "",
+                    data = JSONObject().apply {
+                        put("deviceName", getHeadunitDisplayName())
+                        put("platform", "SEMIDRIVE x9 Android 10")
+                        put("windowSize", "1533x720")
+                    }
+                )
+            )
+
+            AppLog.info("Client", "已通过 TLS 证书固定与身份认证，成功连接手机: $srvName ($host:$port)")
+            emitSnapshot()
+
+            // 4. 启动单一心跳协程
+            startHeartbeatLoop(gen, sock, sessionId!!)
+
+            // 5. 持续读取控制通道消息
+            sock.soTimeout = ProtocolConfig.HEARTBEAT_TIMEOUT_MS.toInt() + 2_000
+            while (scope.isActive && connectionGeneration.get() == gen && !sock.isClosed) {
+                val msg = ControlFrameCodec.readMessage(input)
+                bytesReceived.addAndGet(msg.toJsonString().length.toLong() + 4L)
+                handleControlMessage(msg, sock)
+            }
+        } catch (_: EOFException) {
+            if (connectionGeneration.get() == gen) {
+                AppLog.warn("Client", "控制通道被手机端关闭")
+                scheduleReconnectIfAllowed(gen, "手机端关闭连接")
+            }
+        } catch (e: Exception) {
+            if (connectionGeneration.get() == gen) {
+                val msg = e.message ?: e.javaClass.simpleName
+                AppLog.error("Client", "控制通道连接失败或中断: $msg")
+                lastError = msg
+                // 首次配对失败或明确认证拒绝不盲目无限重连，提示用户处理
+                if (isPairingAttempt || msg.contains("配对") || msg.contains("认证")) {
+                    state = ConnectionState.ERROR
+                    closeSocketsOnly()
+                    emitSnapshot()
+                } else {
+                    scheduleReconnectIfAllowed(gen, msg)
+                }
+            }
+        } finally {
+            if (connectionGeneration.get() == gen) {
+                heartbeatJob?.cancel()
+                heartbeatJob = null
+                closeQuietly(sock)
+                if (controlSocket === sock) controlSocket = null
+            }
+        }
+    }
+
+    private fun handleControlMessage(msg: ControlMessage, sock: SSLSocket) {
+        when (msg.type) {
+            ControlMessageType.PONG -> {
+                lastHeartbeatMs = SystemClock.elapsedRealtime()
+                val sentNs = pendingPings.remove(msg.messageId)
+                if (sentNs != null) {
+                    val rttMs = (SystemClock.elapsedRealtimeNanos() - sentNs) / 1_000_000.0
+                    lastRttMs = rttMs
+                    if (rttTestRunning) {
+                        rttStats.recordSuccess(rttMs)
+                        lastRttSummary = rttStats.snapshot()
+                    }
+                    emitSnapshot()
+                }
+            }
+            ControlMessageType.PING -> {
+                lastHeartbeatMs = SystemClock.elapsedRealtime()
+                sendControlMessage(
+                    sock,
+                    ControlMessage(
+                        type = ControlMessageType.PONG,
+                        messageId = msg.messageId,
+                        sessionId = sessionId ?: ""
+                    )
+                )
+            }
+            ControlMessageType.TEST_MESSAGE -> {
+                val text = msg.data.optString("text", "")
+                AppLog.info("Control", "收到手机测试消息: $text")
+                sendControlMessage(
+                    sock,
+                    ControlMessage(
+                        type = ControlMessageType.TEST_MESSAGE_ACK,
+                        messageId = msg.messageId,
+                        sessionId = sessionId ?: "",
+                        data = JSONObject().put("echo", text)
+                    )
+                )
+            }
+            ControlMessageType.TEST_MESSAGE_ACK -> {
+                AppLog.info("Control", "收到手机测试消息回执: ${msg.data.optString("echo", "")}")
+            }
+            ControlMessageType.SPEED_TEST_RESULT -> {
+                val res = parseThroughputResult(msg.data)
+                lastSpeedTestResult = res
+                AppLog.info(
+                    "SpeedTest",
+                    "收到手机端汇总吞吐结果: 接收=${String.format("%.2f", res.actualReceiveMbps)}Mbps, 峰值=${String.format("%.2f", res.peakMbps)}Mbps, CRC错误=${res.crcErrors}"
+                )
+                emitSnapshot()
+            }
+            ControlMessageType.DISCONNECT -> {
+                AppLog.info("Client", "手机端通知断开: ${msg.data.optString("reason", "")}")
+                disconnect(manual = true)
+            }
+            ControlMessageType.ERROR -> {
+                lastError = "${msg.data.optString("code")}: ${msg.data.optString("reason")}"
+                AppLog.warn("Control", "收到服务端错误: $lastError")
+                emitSnapshot()
+            }
+            ControlMessageType.UNKNOWN -> {
+                AppLog.warn("Control", "收到未知消息类型: ${msg.rawType}，已忽略")
+            }
+            else -> Unit
+        }
+    }
+
+    private fun startHeartbeatLoop(gen: Long, sock: SSLSocket, sid: String) {
+        heartbeatJob?.cancel()
+        heartbeatJob = scope.launch {
+            while (isActive && connectionGeneration.get() == gen && !sock.isClosed) {
+                delay(ProtocolConfig.HEARTBEAT_INTERVAL_MS)
+                val silentMs = SystemClock.elapsedRealtime() - lastHeartbeatMs
+                if (silentMs > ProtocolConfig.HEARTBEAT_TIMEOUT_MS) {
+                    if (speedTestRunning) {
+                        heartbeatTimeoutsDuringSpeedTest.incrementAndGet()
+                    }
+                    AppLog.warn("Heartbeat", "控制通道心跳超时 (${silentMs}ms)，触发重连")
+                    closeQuietly(sock)
+                    break
+                }
+                try {
+                    val msgId = UUID.randomUUID().toString()
+                    pendingPings[msgId] = SystemClock.elapsedRealtimeNanos()
+                    sendControlMessage(
+                        sock,
+                        ControlMessage(
+                            type = ControlMessageType.PING,
+                            messageId = msgId,
+                            sessionId = sid
+                        )
+                    )
+                } catch (e: Exception) {
+                    AppLog.warn("Heartbeat", "心跳发送失败: ${e.message}")
+                    closeQuietly(sock)
+                    break
+                }
+            }
+        }
+    }
+
+    private fun scheduleReconnectIfAllowed(gen: Long, reason: String) {
+        closeSocketsOnly()
+        if (!reconnectPolicy.shouldReconnect()) {
+            state = ConnectionState.DISCONNECTED
+            emitSnapshot()
+            return
+        }
+        val delayMs = reconnectPolicy.nextDelayMs()
+        state = ConnectionState.RECONNECTING
+        lastError = "$reason（${delayMs / 1000.0}s 后自动重连，第 ${reconnectPolicy.currentAttempt()} 次）"
+        AppLog.info("Reconnect", lastError!!)
+        emitSnapshot()
+
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            delay(delayMs)
+            if (connectionGeneration.get() != gen || !reconnectPolicy.shouldReconnect()) return@launch
+            // 若连续多次连接旧 IP 失败，尝试通过 UDP 重新发现已配对手机的新 IP
+            if (reconnectPolicy.currentAttempt() % 3 == 0) {
+                val rediscoveredIp = quickRediscoverPairedIp(serverDeviceId)
+                if (rediscoveredIp != null && rediscoveredIp != targetHost) {
+                    AppLog.info("Reconnect", "检测到已配对手机 IP 变更: $targetHost -> $rediscoveredIp")
+                    targetHost = rediscoveredIp
+                }
+            }
+            val nextGen = connectionGeneration.incrementAndGet()
+            connectJob = scope.launch {
+                runConnectAndReadLoop(nextGen, targetHost, targetControlPort, null, serverDeviceId)
+            }
+        }
+    }
+
+    private fun quickRediscoverPairedIp(expectedDeviceId: String?): String? {
+        if (expectedDeviceId.isNullOrBlank()) return null
+        val netSnap = HeadunitNetworkHelper.inspect(appContext)
+        var udp: DatagramSocket? = null
+        return try {
+            udp = DatagramSocket().apply {
+                broadcast = true
+                soTimeout = 400
+            }
+            val probe = DiscoveryProtocol.buildProbeRequest(getHeadunitDisplayName())
+            for (bcast in netSnap.broadcastAddresses) {
+                try { udp.send(DatagramPacket(probe, probe.size, bcast, ProtocolConfig.DEFAULT_DISCOVERY_PORT)) } catch (_: Exception) {}
+            }
+            val buf = ByteArray(DiscoveryProtocol.MAX_PACKET_BYTES)
+            val end = SystemClock.elapsedRealtime() + 1_000L
+            while (SystemClock.elapsedRealtime() < end) {
+                try {
+                    val p = DatagramPacket(buf, buf.size)
+                    udp.receive(p)
+                    val dev = DiscoveryProtocol.parseProbeResponse(p.data, p.length, p.address.hostAddress ?: "")
+                    if (dev != null && dev.deviceId == expectedDeviceId) {
+                        return dev.hostAddress
+                    }
+                } catch (_: SocketTimeoutException) {
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        } finally {
+            try { udp?.close() } catch (_: Exception) { }
+        }
+    }
+
+    /**
+     * 手机发送 -> 车机接收：以车机实际收到的字节与耗时作为真实吞吐量指标。
+     */
+    private fun runHeadunitReceiveSpeedTest(
+        ds: SSLSocket,
+        ctrlSock: SSLSocket,
+        sid: String,
+        targetMbps: Double,
+        durationSec: Int
+    ) {
+        val reusableBuf = ByteArray(ProtocolConfig.MAX_DATA_PAYLOAD_BYTES)
+        var startNs = 0L
+        var winStartNs = 0L
+        var winBytes = 0L
+        var peakMbps = 0.0
+        var totalBytes = 0L
+        var expectedSeq = 1
+        var seqAnomalies = 0
+        var crcErrors = 0
+        var senderMbps = 0.0
+        var completed = false
+
+        ds.soTimeout = 10_000
+        val input = ds.inputStream
+        while (!speedTestStopFlag.get() && !ds.isClosed) {
+            val frame = DataFrameCodec.readFrame(input, reusableBuf)
+            if (frame.frameType == DataFrameType.SPEED_TEST_END) {
+                val metaStr = String(frame.payload, 0, frame.payloadLength, Charsets.UTF_8)
+                val meta = try { JSONObject(metaStr) } catch (_: Exception) { JSONObject() }
+                senderMbps = meta.optDouble("actualSendMbps", 0.0)
+                completed = meta.optBoolean("completed", true)
+                break
+            }
+            if (frame.frameType == DataFrameType.SPEED_TEST_DATA) {
+                val nowNs = SystemClock.elapsedRealtimeNanos()
+                if (startNs == 0L) {
+                    startNs = nowNs
+                    winStartNs = nowNs
+                }
+                if (frame.sequence != expectedSeq) seqAnomalies++
+                expectedSeq = frame.sequence + 1
+                if (!frame.verifyCrc32()) crcErrors++
+
+                totalBytes += frame.payloadLength
+                winBytes += frame.payloadLength
+                bytesReceived.addAndGet((frame.payloadLength + DataFrameCodec.HEADER_BYTES).toLong())
+
+                val winMs = (nowNs - winStartNs) / 1_000_000L
+                if (winMs >= 1_000L) {
+                    val mbps = ThroughputCalculator.bytesToMbps(winBytes, winMs)
+                    if (mbps > peakMbps) peakMbps = mbps
+                    currentRecvMbps = mbps
+                    winStartNs = nowNs
+                    winBytes = 0L
+                    emitSnapshot()
+                }
+            }
+        }
+
+        val durationMs = if (startNs > 0L) ((SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000L).coerceAtLeast(1L) else 0L
+        val avgMbps = ThroughputCalculator.bytesToMbps(totalBytes, durationMs)
+        if (avgMbps > peakMbps) peakMbps = avgMbps
+
+        val result = ThroughputResult(
+            direction = "MOBILE_TO_HEADUNIT",
+            targetMbps = targetMbps,
+            actualSendMbps = senderMbps,
+            actualReceiveMbps = avgMbps,
+            avgMbps = avgMbps,
+            peakMbps = peakMbps,
+            receivedBytes = totalBytes,
+            sequenceAnomalies = seqAnomalies,
+            crcErrors = crcErrors,
+            durationMs = durationMs,
+            completed = completed && !speedTestStopFlag.get(),
+            controlHeartbeatTimeoutsDuringTest = heartbeatTimeoutsDuringSpeedTest.get(),
+            note = "目标时长 ${durationSec}s"
+        )
+        lastSpeedTestResult = result
+        try {
+            sendControlMessage(
+                ctrlSock,
+                ControlMessage(
+                    type = ControlMessageType.SPEED_TEST_RESULT,
+                    sessionId = sid,
+                    data = throughputResultToJson(result)
+                )
+            )
+        } catch (_: Exception) {
+        }
+        AppLog.info(
+            "SpeedTest",
+            "车机接收吞吐测试完成: 实测=${String.format("%.2f", avgMbps)}Mbps, 峰值=${String.format("%.2f", peakMbps)}Mbps, 序列异常=$seqAnomalies, CRC错误=$crcErrors, 心跳超时=${result.controlHeartbeatTimeoutsDuringTest}"
+        )
+        emitSnapshot()
+    }
+
+    /**
+     * 车机发送 -> 手机接收：复用 16KiB 缓冲区发送，最终由手机端返回接收侧实际吞吐结果。
+     */
+    private suspend fun runHeadunitSendSpeedTest(ds: SSLSocket, targetMbps: Double, durationSec: Int) {
+        val chunk = ByteArray(ProtocolConfig.SPEED_TEST_CHUNK_BYTES) { idx -> (idx * 17 + 3).toByte() }
+        val chunkCrc = DataFrameCodec.computeCrc32(chunk)
+        val out = ds.outputStream
+        val startNs = SystemClock.elapsedRealtimeNanos()
+        val endNs = startNs + durationSec * 1_000_000_000L
+        val targetBytesPerSec = (targetMbps * 1_000_000.0) / 8.0
+        var winStartNs = startNs
+        var winBytes = 0L
+        var seq = 1
+        var totalSent = 0L
+
+        while (!speedTestStopFlag.get() && SystemClock.elapsedRealtimeNanos() < endNs && !ds.isClosed) {
+            DataFrameCodec.writeFrame(
+                output = out,
+                frameType = DataFrameType.SPEED_TEST_DATA,
+                sequence = seq++,
+                timestampNs = SystemClock.elapsedRealtimeNanos(),
+                payload = chunk,
+                payloadLength = chunk.size,
+                precomputedCrc32 = chunkCrc
+            )
+            totalSent += chunk.size
+            winBytes += chunk.size
+            bytesSent.addAndGet((chunk.size + DataFrameCodec.HEADER_BYTES).toLong())
+
+            val nowNs = SystemClock.elapsedRealtimeNanos()
+            val winMs = (nowNs - winStartNs) / 1_000_000L
+            if (winMs >= 1_000L) {
+                currentSendMbps = ThroughputCalculator.bytesToMbps(winBytes, winMs)
+                winStartNs = nowNs
+                winBytes = 0L
+                emitSnapshot()
+            }
+
+            val expectedNs = ((totalSent / targetBytesPerSec) * 1_000_000_000.0).toLong()
+            val sleepMs = (expectedNs - (nowNs - startNs)) / 1_000_000L
+            if (sleepMs >= 2L) {
+                delay(sleepMs.coerceAtMost(50L))
+            }
+        }
+
+        val elapsedMs = ((SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000L).coerceAtLeast(1L)
+        val actualSendMbps = ThroughputCalculator.bytesToMbps(totalSent, elapsedMs)
+        val meta = JSONObject().apply {
+            put("actualSendMbps", actualSendMbps)
+            put("sentBytes", totalSent)
+            put("completed", !speedTestStopFlag.get())
+        }.toString().toByteArray(Charsets.UTF_8)
+        DataFrameCodec.writeFrame(out, DataFrameType.SPEED_TEST_END, seq, SystemClock.elapsedRealtimeNanos(), meta)
+        AppLog.info("SpeedTest", "车机端反向发送结束: 实际发送=${String.format("%.2f", actualSendMbps)}Mbps，等待手机端接收侧统计")
+    }
+
+    /**
+     * 打开绑定到局域网 Network（如 Wi-Fi）的 TLS Socket，避免误走移动数据或 VPN。
+     */
+    private fun openTlsSocket(host: String, port: Int, trustManager: TrustManager): SSLSocket {
+        val rawSocket = Socket()
+        val lanNet = HeadunitNetworkHelper.inspect(appContext).preferredLanNetwork
+        if (lanNet != null) {
+            try {
+                lanNet.bindSocket(rawSocket)
+            } catch (e: Exception) {
+                AppLog.warn("Net", "绑定局域网 Network 失败，回退默认路由: ${e.message}")
+            }
+        }
+        rawSocket.connect(InetSocketAddress(host, port), ProtocolConfig.TCP_CONNECT_TIMEOUT_MS.toInt())
+        rawSocket.tcpNoDelay = true
+        rawSocket.soTimeout = ProtocolConfig.TCP_CONNECT_TIMEOUT_MS.toInt() + 3_000
+
+        val sslContext = SSLContext.getInstance("TLS")
+        sslContext.init(null, arrayOf(trustManager), null)
+        val sslSocket = sslContext.socketFactory.createSocket(rawSocket, host, port, true) as SSLSocket
+        sslSocket.startHandshake()
+        return sslSocket
+    }
+
+    private fun sendControlMessage(socket: SSLSocket, msg: ControlMessage) {
+        synchronized(writeLock) {
+            ControlFrameCodec.writeMessage(socket.outputStream, msg)
+            bytesSent.addAndGet(msg.toJsonString().length.toLong() + 4L)
+        }
+    }
+
+    private fun closeSocketsOnly() {
+        closeQuietly(dataSocket)
+        closeQuietly(controlSocket)
+        dataSocket = null
+        controlSocket = null
+        sessionId = null
+        dataChannelToken = null
+        pendingPings.clear()
+    }
+
+    private fun closeQuietly(closeable: AutoCloseable?) {
+        try {
+            closeable?.close()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun emitSnapshot() {
+        val paired = serverDeviceId?.let { securityStore.findByDeviceId(it) != null }
+            ?: securityStore.listTrustedMobiles().isNotEmpty()
+        onStateChanged(
+            ClientSnapshot(
+                state = state,
+                targetHost = targetHost,
+                targetControlPort = targetControlPort,
+                targetDataPort = targetDataPort,
+                serverDeviceId = serverDeviceId,
+                serverDeviceName = serverDeviceName,
+                paired = paired,
+                connectedSinceElapsedMs = connectedSinceElapsedMs,
+                lastHeartbeatMs = lastHeartbeatMs,
+                lastRttMs = lastRttMs,
+                bytesSent = bytesSent.get(),
+                bytesReceived = bytesReceived.get(),
+                currentSendMbps = currentSendMbps,
+                currentRecvMbps = currentRecvMbps,
+                discoveredDevices = discoveredDevices,
+                discoveryHint = discoveryHint,
+                lastRttSummary = lastRttSummary,
+                lastSpeedTestResult = lastSpeedTestResult,
+                speedTestRunning = speedTestRunning,
+                rttTestRunning = rttTestRunning,
+                lastError = lastError
+            )
+        )
+    }
+
+    companion object {
+        fun throughputResultToJson(r: ThroughputResult): JSONObject = JSONObject().apply {
+            put("direction", r.direction)
+            put("targetMbps", r.targetMbps)
+            put("actualSendMbps", r.actualSendMbps)
+            put("actualReceiveMbps", r.actualReceiveMbps)
+            put("avgMbps", r.avgMbps)
+            put("peakMbps", r.peakMbps)
+            put("receivedBytes", r.receivedBytes)
+            put("sequenceAnomalies", r.sequenceAnomalies)
+            put("crcErrors", r.crcErrors)
+            put("durationMs", r.durationMs)
+            put("completed", r.completed)
+            put("controlHeartbeatTimeoutsDuringTest", r.controlHeartbeatTimeoutsDuringTest)
+            put("note", r.note)
+        }
+
+        fun parseThroughputResult(obj: JSONObject): ThroughputResult = ThroughputResult(
+            direction = obj.optString("direction", "HEADUNIT_TO_MOBILE"),
+            targetMbps = obj.optDouble("targetMbps", 0.0),
+            actualSendMbps = obj.optDouble("actualSendMbps", 0.0),
+            actualReceiveMbps = obj.optDouble("actualReceiveMbps", 0.0),
+            avgMbps = obj.optDouble("avgMbps", 0.0),
+            peakMbps = obj.optDouble("peakMbps", 0.0),
+            receivedBytes = obj.optLong("receivedBytes", 0L),
+            sequenceAnomalies = obj.optInt("sequenceAnomalies", 0),
+            crcErrors = obj.optInt("crcErrors", 0),
+            durationMs = obj.optLong("durationMs", 0L),
+            completed = obj.optBoolean("completed", false),
+            controlHeartbeatTimeoutsDuringTest = obj.optInt("controlHeartbeatTimeoutsDuringTest", 0),
+            note = obj.optString("note", "")
+        )
+    }
+}

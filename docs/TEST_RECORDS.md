@@ -18,10 +18,6 @@
 - [x] ADB 位于 `E:\Sdk\platform-tools\adb.exe`（v1.0.41 / 37.0.1-15733141）。
 - [x] 本机已缓存 Gradle Wrapper `9.6.0` / `9.9.0`、AGP `9.4.1` / `9.5.2` / `9.5.3`、Kotlin `2.2.10` / `2.4.10`。
 
-### 未验证事项（留待 P01+）
-- [ ] 当前本机无已连接的 ADB 设备（`adb devices` 为空），尚未连接艾瑞泽8车机与 iQOO Z11 Turbo 进行实机检测。
-- [ ] 尚未创建 Gradle 工程与执行实际编译（按计划在 P01 实施）。
-
 ---
 
 ## P01：工程初始化及设备能力检测
@@ -29,27 +25,45 @@
 - **日期**：2026-12-15
 - **范围**：Gradle 多模块工程初始化（`mobile` / `headunit`）、手机端基础界面与设备检测、车机端 1920×720 轻量化界面与设备检测、车机本地 H.264 解码实测、报告复制/JSON/TXT 导出。
 
-### 本地已验证项目（编译、单元测试、静态检查）
-- [x] Gradle Wrapper `9.9.0` 生成成功，与 AGP `9.5.3` + JDK `21.0.12` + `compileSdk = 36` 兼容。
+### 1. 本地构建与静态检查（已通过）
+- [x] Gradle Wrapper `9.9.0` + AGP `9.5.3` + JDK `21.0.12` + `compileSdk = 36` 配置通过。
 - [x] `:mobile:assembleDebug` 编译成功：`mobile/build/outputs/apk/debug/mobile-debug.apk`（8,879,505 bytes）。
 - [x] `:headunit:assembleDebug` 编译成功：`headunit/build/outputs/apk/debug/headunit-debug.apk`（8,928,978 bytes）。
-- [x] `:mobile:testDebugUnitTest` 全部通过（2/2，`DiagnosticReportTest`）。
-- [x] `:headunit:testDebugUnitTest` 全部通过（2/2，`HeadunitDiagnosticsAndH264Test`）。
+- [x] `:mobile:testDebugUnitTest` 通过（2/2，`DiagnosticReportTest`）。
+- [x] `:headunit:testDebugUnitTest` 通过（2/2，`HeadunitDiagnosticsAndH264Test`）。
 - [x] `:mobile:lintDebug` 与 `:headunit:lintDebug` 均通过（退出码 0）。
-- [x] 合并后 Manifest 检查通过：双端仅声明 `ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE` 最小普通权限；`android:allowBackup="false"`；仅主入口 `MainActivity` 为 `exported="true"`，无多余导出组件。
+- [x] 合并后 Manifest 检查通过：双端仅声明 `ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE` 最小普通权限，`android:allowBackup="false"`，仅主入口 `MainActivity` 导出。
 
-### 待用户手动实机验证事项（未验证）
-> 注意：以上仅为本机编译、单元测试与 Lint 通过，**不代表实机运行通过**。当前未连接实机，需用户在安全停放状态下完成以下实机验证：
+### 2. 手机端实机验证记录（iQOO Z11 Turbo / `vivo V2536A`）
+- **报告来源**：`arrizolink_mobile_report_20261215_202718.json`（采集时间 `2026-12-15 20:22:12`）、`arrizolink_mobile_report_20261215_205226.txt`（采集时间 `2026-12-15 20:52:00`）。
 
-1. **手机端（iQOO Z11 Turbo）**：
-   - [ ] 通过 ADB 安装并正常启动 `com.arrizolink.mobile`。
-   - [ ] 核对首页连接/投屏状态明确显示未实现，未伪造连接成功。
-   - [ ] 核对系统版本、型号、Wi-Fi/IPv4、H.264 编码器声明、`MediaProjection` 服务检测结果。
-   - [ ] 测试复制文本、导出 JSON/TXT 到应用专属目录及系统文件选择器另存。
-2. **车机端（艾瑞泽8 2024款卓越版 Android 10）**：
-   - [ ] 通过 ADB 安装并正常启动 `com.arrizolink.headunit`。
-   - [ ] 核对 1920×720 横屏及实际 Window 可用区域动态适配、深色/日间主题切换。
-   - [ ] 点击「硬解优先实测」与「默认解码实测」，验证 `MediaCodec` 创建/配置/启动/解码/渲染到 `SurfaceView`/停止释放全链路，确认画面可见动效并无崩溃。
-   - [ ] 在触摸检测区点击/滑动，验证坐标与多点触控采集正常。
-   - [ ] 导出 JSON/TXT 报告并 `adb pull` 回传，用于更新 `docs/DEVICE_PROFILE.md`。
-   - [ ] 点击「返回原厂桌面」，确认正常回到原厂 Launcher，且原厂 CarPlay、蓝牙、车辆设置等功能不受影响。
+#### 已实机验证通过
+- [x] 安装并启动 `com.arrizolink.mobile`（`0.1.0-p01`），完整采集并无报错（`errors: []`）。
+- [x] 系统与硬件采集通过：Android 16（API 36）、`vivo V2536A`、`qcom/canoe`、8 核、RAM 14.87 GB、存储 217.82 GB、GPU `Adreno (TM) 829`（OpenGL ES 3.2）。
+- [x] 显示能力采集通过：`1260×2750`、可用区域 `1260×2547`（`insets T:140 B:63`）、`560 dpi`、动态刷新率 `90~120 Hz`。
+- [x] 无线能力采集通过：Wi-Fi 已开启（`wlan0` 路由 `192.168.10.0/24 -> gw 192.168.10.1`），支持 Wi-Fi Direct / 经典蓝牙 / BLE。
+- [x] `MediaProjection` 系统服务可用性检测通过（API 36，`MediaProjectionManager` 可用）。
+- [x] `MediaCodecList` 枚举通过：检测到 2 个 H.264 硬件编码器（`OMX.qcom.video.encoder.avc`、`c2.qti.avc.encoder`），支持 Surface 输入且声明支持 `640×360`、`854×480`、`1280×720`、`1920×1080` @ 30fps。
+- [x] 报告导出 JSON 与 TXT 均实机验证通过。
+- **实机发现项**：Android 16（API 36）下未申请 `INTERNET` 权限时，`NetworkInterface.getNetworkInterfaces()` 返回空（`localIpv4Addresses` / `availableInterfaces` 为空），已记入 `docs/KNOWN_ISSUES.md`，将在 P02 补齐 `INTERNET` 权限并兼容 `LinkProperties.linkAddresses`。
+
+#### 手机端待补充确认
+- [ ] 剪贴板复制文本、SAF 系统文件选择器另存、基础设置保存及运行日志页面交互确认（如已测可反馈勾选）。
+
+### 3. 车机端实机验证记录（奇瑞艾瑞泽8 2024款卓越版 Android 10）
+
+#### 已实机验证通过（用户阶段同步）
+- [x] `com.arrizolink.headunit` 已成功安装并启动。
+- [x] 系统与硬件实测确认：Android 10（API 29）、ARM64、双核 Cortex-A55、RAM 约 3 GB、GPU `PowerVR Rogue GM9226`（OpenGL ES 3.2）。
+- [x] 显示与窗口实测确认：逻辑分辨率 `1920×720`，实际应用窗口 `1533×720`。
+- [x] **本地 H.264 硬件解码实测通过**：
+  - 硬件解码器 `OMX.vpu.video_decoder.avc` 创建成功。
+  - 45/45 帧成功解码并渲染至 `SurfaceView`，画面正常显示动态彩条及帧号。
+  - 解码器创建、配置、启动、停止及资源释放全生命周期均有成功日志。
+- [x] 车机触摸检测及返回原厂桌面操作已执行。
+
+#### 车机端待实机验证 / 待补充报告（未验证）
+- [ ] 车机端完整导出的 JSON / TXT 检测报告（含完整 `MediaCodecList` 声明、网络接口/IP/路由、存储容量、错误日志等）。
+- [ ] 车机端「默认解码实测」结果。
+- [ ] 车机端日间/夜间主题切换实机验证结果。
+- [ ] 车机端返回原厂桌面后的完整原厂功能回归检查（原厂 CarPlay、蓝牙、车辆设置、空调、倒车影像均不受影响）。

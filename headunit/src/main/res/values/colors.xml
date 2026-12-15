@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 日间模式高对比度配色 -->
+    <color name="bg_page">#F1F5F9</color>
+    <color name="bg_rail">#E2E8F0</color>
+    <color name="bg_card">#FFFFFF</color>
+    <color name="bg_card_elevated">#EDF2F7</color>
+    <color name="text_primary">#0F172A</color>
+    <color name="text_secondary">#475569</color>
+    <color name="accent_blue">#1D4ED8</color>
+    <color name="accent_teal">#0F766E</color>
+    <color name="accent_amber">#B45309</color>
+    <color name="accent_danger">#B91C1C</color>
+    <color name="divider">#CBD5E1</color>
+    <color name="on_accent">#FFFFFF</color>
+</resources>

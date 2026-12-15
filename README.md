@@ -16,8 +16,34 @@ ArrizoLink 是一套独立开发的 Android 手机与车载 Android 车机无线
 
 ## 当前进度
 
-- **当前阶段**：P00（工作空间检查、开发约束与项目规划）已完成。
-- **代码状态**：尚未初始化 Gradle 工程与业务代码，等待用户下达 **P01（工程初始化及设备能力检测）** 指令后开始实施。
+- **当前阶段**：P01（工程初始化及设备能力检测）本地代码实现、构建、单元测试与 Lint 已完成，等待双端实机验证。
+- **构建产物**：
+  - 手机端 Debug APK：`mobile/build/outputs/apk/debug/mobile-debug.apk`
+  - 车机端 Debug APK：`headunit/build/outputs/apk/debug/headunit-debug.apk`
+- **工具链组合（已验证可编译）**：Gradle `9.9.0` + AGP `9.5.3`（内置 Kotlin）+ JDK `21.0.12` + `compileSdk = 36` + `minSdk = 29` + `targetSdk = 36`。
+
+---
+
+## 快速安装与实机调试命令（Windows PowerShell）
+
+> 注意：本机 `adb` 位于 `E:\Sdk\platform-tools\adb.exe`。以下测试请在车辆安全停放状态下进行。
+
+```powershell
+# 查看已连接设备
+& "E:\Sdk\platform-tools\adb.exe" devices -l
+
+# 安装并启动手机端（若连接多台设备请加 -s <设备序列号>）
+& "E:\Sdk\platform-tools\adb.exe" install -r "f:\Gemini\arrizo\mobile\build\outputs\apk\debug\mobile-debug.apk"
+& "E:\Sdk\platform-tools\adb.exe" shell am start -n com.arrizolink.mobile/.MainActivity
+
+# 安装并启动车机端
+& "E:\Sdk\platform-tools\adb.exe" install -r "f:\Gemini\arrizo\headunit\build\outputs\apk\debug\headunit-debug.apk"
+& "E:\Sdk\platform-tools\adb.exe" shell am start -n com.arrizolink.headunit/.MainActivity
+
+# 拉取应用专属目录导出的检测报告（示例）
+& "E:\Sdk\platform-tools\adb.exe" pull /sdcard/Android/data/com.arrizolink.headunit/files/Documents/reports .\headunit_reports
+& "E:\Sdk\platform-tools\adb.exe" pull /sdcard/Android/data/com.arrizolink.mobile/files/Documents/reports .\mobile_reports
+```
 
 ---
 

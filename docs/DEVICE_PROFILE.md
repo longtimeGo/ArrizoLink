@@ -94,5 +94,8 @@
 - **JDK**：Oracle JDK `21.0.12`（`F:\Develop_tools\Java\jdk-21.0.12`）
 - **IDE**：Android Studio（`F:\Develop_tools\android-studio`）
 - **Android SDK**：`E:\Sdk`（Platforms: `26/35/36/37.0`；Build-Tools: `35.0.0/36.0.0/37.0.0`）
+- **Gradle / AGP 实测可用组合**：Gradle Wrapper `9.9.0` + AGP `9.5.3`（内置 Kotlin），`compileSdk = 36`，`minSdk = 29`，`targetSdk = 36`
 - **ADB**：`E:\Sdk\platform-tools\adb.exe`（v1.0.41 / 37.0.1-15733141）
 - **Git**：`2.53.0.windows.2`
+
+> 说明：P01 阶段本机尚未连接艾瑞泽8车机与 iQOO Z11 Turbo 实机，上述两台设备的“待验证信息”需在实机安装运行 P01 APK 并导出 JSON/TXT 报告后回填至本文件，本阶段不编造任何实机硬件参数。

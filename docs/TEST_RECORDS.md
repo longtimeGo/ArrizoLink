@@ -58,3 +58,32 @@
 - [ ] **车机 Wi-Fi / 热点开启状态下的网络接口与 IPv4 实测**：P01 导出报告时车机 Wi-Fi Client 为关闭状态，且 P01 未声明 `INTERNET` 权限，尚未验证车机 `wlan0/wlan1` 实际 IP 及手机-车机 TCP 连通性（将在 P02 实测）。
 - [ ] **720p / 1080p 持续 30FPS 实时解码能力**：P01 仅验证了本地 `640×360` 45 帧短序列解码，不能等同于高分辨率持续实时解码通过（将在 P03 实测）。
 - [ ] `headunit_log.txt` 本次抓取仅含 `beginning of system/main` 头部行，无完整历史 logcat 流水（不影响上述已导出 JSON/TXT 与 `meminfo/cpu/package` 证据，但后续 P02 抓日志时建议在触发操作前开启 `adb logcat` 持续重定向）。
+
+---
+
+## P02：无线连接与双端通信开发
+
+- **日期**：2026-12-15
+- **阶段状态**：🔄 **本地代码实现、构建、14/14 单元测试与 Lint 已通过，等待手机与车机实机验证**
+
+### 1. 本地构建、自动化单元测试与静态检查（已通过）
+- [x] 新增共享纯 JVM 协议模块 `protocol`，双端复用同一套控制通道/数据通道/UDP 发现/安全与统计代码。
+- [x] `:protocol:test` 全部通过（**10/10**）：
+  - `ProtocolAndSecurityTest`（6/6）：TCP 粘包/极端拆包、超长/0 长度/不完整帧拒绝、未知消息类型降级、协议版本不匹配、非法 JSON、二进制数据帧 CRC32 完整性校验、配对码 TTL 与连续失败锁定、HMAC-SHA256 认证校验、UDP 发现无密钥报文解析。
+  - `SocketLifecycleAndMetricsTest`（4/4）：RTT Min/Avg/Max/P95 与成功率统计、指数退避重连与主动断开停止重连、吞吐量 Mbps 计算、本地回环 TCP 控制未认证拒绝与数据通道会话 Token 认证及 Socket 清理。
+- [x] `:mobile:testDebugUnitTest` 通过（2/2，`DiagnosticReportTest`）。
+- [x] `:headunit:testDebugUnitTest` 通过（2/2，`HeadunitDiagnosticsAndH264Test`）。
+- [x] `:mobile:assembleDebug` 编译成功：`F:\Gemini\arrizo\mobile\build\outputs\apk\debug\mobile-debug.apk`（9,268,584 bytes）。
+- [x] `:headunit:assembleDebug` 编译成功：`F:\Gemini\arrizo\headunit\build\outputs\apk\debug\headunit-debug.apk`（9,291,701 bytes）。
+- [x] `:mobile:lintDebug` 与 `:headunit:lintDebug` 均通过（退出码 0）。
+
+### 2. 待实机验证项目（未验证，严禁标为通过）
+> 以上仅为本机编译、JVM 单元测试与 Lint 通过，**尚未进行手机与车机实机联调**。完整实机测试步骤与验收项详见 [P02_TEST_GUIDE.md](P02_TEST_GUIDE.md)：
+
+- [ ] 方案 A（iQOO 手机热点）与方案 B（车机热点，若原厂支持）无线建连
+- [ ] 手动 IP 连接与 UDP 局域网自动发现
+- [ ] 首次配对（短时配对码 + 证书指纹绑定 + 手机端用户确认）与后续固定证书直连
+- [ ] 双向测试消息、持续心跳（≥ 10 分钟）与断线自动重连（≤ 15s）
+- [ ] 空闲 RTT（20/100 次）与 2~20Mbps 双向吞吐测试（含 6Mbps / 12Mbps 持续 60s 及并发心跳稳定性）
+- [ ] 手机锁屏后台保活（OriginOS 电池策略）与车机返回原厂桌面行为
+- [ ] 主动断开停止重连、删除配对记录后拒绝重连、原厂功能兼容性回归检查

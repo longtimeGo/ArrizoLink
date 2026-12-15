@@ -21,10 +21,10 @@
 
 ## 二、已确认的平台约束与架构风险（P02/P03 重点应对）
 
-### 3. P01 未声明 `INTERNET` 权限导致 `NetworkInterface` 列表为空
-- **状态**：⚠️ P01 双端实机确认，待 P02 解决
-- **现象**：手机端（Android 16 / API 36）与车机端（Android 10 / API 29）在 P01 仅声明 `ACCESS_NETWORK_STATE` / `ACCESS_WIFI_STATE` 时，`NetworkInterface.getNetworkInterfaces()` 返回空列表，导致报告中本机 IPv4 与接口列表为空。
-- **应对**：P02 正式引入局域网通信时声明 `android.permission.INTERNET`，并优先结合 `ConnectivityManager.getLinkProperties(network)?.linkAddresses` 与 `NetworkInterface` 共同获取本机 IPv4。
+### 3. P01 未声明 `INTERNET` 权限导致 `NetworkInterface` 列表为空（P02 已补齐权限）
+- **状态**：✅ P02 已在双端补齐 `INTERNET` / `CHANGE_NETWORK_STATE` 权限并结合 `LinkProperties` + `NetworkInterface` 枚举，待实机验证
+- **现象**：P01 仅声明 `ACCESS_NETWORK_STATE` / `ACCESS_WIFI_STATE` 时，双端 `NetworkInterface.getNetworkInterfaces()` 返回空列表。
+- **应对**：P02 已实现 `NetworkHelper`（手机端）与 `HeadunitNetworkHelper`（车机端），兼容手机热点接口（`ap*`/`swlan*`）、Wi-Fi 与无外网局域网。
 
 ### 4. 车机实际应用窗口为 `1533×720`，且屏幕刷新率约 `50.62 Hz`
 - **状态**：✅ P01 实机证实（永久架构约束）

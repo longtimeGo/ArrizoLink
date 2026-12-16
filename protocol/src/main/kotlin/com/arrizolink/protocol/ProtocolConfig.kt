@@ -13,8 +13,8 @@ object ProtocolConfig {
     /** 控制通道单条消息最大长度：64 KiB，严禁按外部输入任意分配内存 */
     const val MAX_CONTROL_MESSAGE_BYTES = 64 * 1024
 
-    /** 数据通道单帧最大载荷长度：128 KiB */
-    const val MAX_DATA_PAYLOAD_BYTES = 128 * 1024
+    /** 数据通道单帧最大载荷长度：2 MiB（支持 720p/1080p H.264 IDR 关键帧，同时严格防 OOM） */
+    const val MAX_DATA_PAYLOAD_BYTES = 2 * 1024 * 1024
 
     /** 心跳周期（毫秒） */
     const val HEARTBEAT_INTERVAL_MS = 3_000L

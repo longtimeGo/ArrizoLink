@@ -25,8 +25,10 @@ object DataFrameType {
     const val AUTH_FAIL: Int = 0x03
     const val SPEED_TEST_DATA: Int = 0x10
     const val SPEED_TEST_END: Int = 0x11
-    // 预留给 P03 视频帧传输，P02 不使用
-    const val RESERVED_VIDEO_P03: Int = 0x20
+    // P03 实时 H.264 Annex-B 视频帧类型（flags 字段携带 16 位 streamId 隔离新旧会话）
+    const val VIDEO_CONFIG_DATA: Int = 0x20
+    const val VIDEO_FRAME_IDR: Int = 0x21
+    const val VIDEO_FRAME_DELTA: Int = 0x22
 }
 
 data class DataFrame(

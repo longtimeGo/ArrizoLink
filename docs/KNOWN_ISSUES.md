@@ -29,6 +29,15 @@
 - **状态**：⏳ 已知现象，当前默认推荐 2.4GHz 热点（已实测 ~6.03Mbps）；5GHz 待 P02.1 Wi-Fi 诊断报告采集分析
 - **背景**：普通第三方应用在手机端无法通过公开 API 读取 SoftAP 频段/信道/加密方式；车机端需在 P02.1 授权位置权限后读取 `WifiManager.scanResults` 区分 2.4GHz 与 5GHz 列表及 DFS 信道提示，且明确区分「系统 Wi-Fi 热点扫描」与「ArrizoLink UDP 18688 局域网发现」。
 
+### 2.4 主线程高频调用 `Debug.getMemoryInfo()` 引发 326 次 `memtrack` 报错与主线程卡顿（已修复，待实机复测）
+- **状态**：🔧 代码已修复，待车机实机复测确认
+- **根因**：车机端 `MainActivity.buildPerfReportText()` 在主线程每次收到 3 秒心跳 `PONG` 时调用 `Debug.getMemoryInfo()`，导致每 3 秒触发一次 `E memtrack: Couldn't load memtrack module` 与 UI 阻塞（配合启动期主线程 Keystore 解密与全量诊断引发 `Skipped 72 frames` / `Davey 2093ms`）。
+- **修复**：移至后台 45s 定时采样并区分 Java Heap 与 PSS，异步加载启动数据并缓存静态硬件/测速历史。
+
+### 2.5 手机息屏第 3 次（~30s）出现车机心跳超时 `11291ms`（根因待持续定位）
+- **状态**：⚠️ 尚未确认根因（前两次息屏 38s / 167s 均正常保持，第 3 次 ~30s 出现 `11291ms > 10000ms` 超时）
+- **应对**：双端心跳超时统一调整为 `15s`（仅提高短时波动容忍度，不代表根因已解决），新增心跳收发计数、停止原因、阶段状态 `CONNECTED`/`CLOSING` 及正常关闭区分，便于后续实机精确定位。
+
 ---
 
 ## 二、已确认的平台约束与架构风险（P02/P03 重点应对）

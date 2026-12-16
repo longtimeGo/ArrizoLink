@@ -302,6 +302,9 @@ data class HeadunitDiagnosticReport(
  */
 object HeadunitDiagnostics {
 
+    @Volatile private var cachedGpuInfo: Triple<String, String, String>? = null
+    @Volatile private var cachedCodecs: List<CodecEntry>? = null
+
     private val targetResolutions = listOf(
         Triple("640x360", 640, 360),
         Triple("854x480", 854, 480),
@@ -314,15 +317,20 @@ object HeadunitDiagnostics {
         rootView: View,
         surfaceView: SurfaceView,
         touchSummary: String,
-        lastH264Test: H264DecodeTestResult?
+        lastH264Test: H264DecodeTestResult?,
+        forceRefreshStatic: Boolean = false
     ): HeadunitDiagnosticReport {
         val errors = mutableListOf<String>()
         val collectedAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
 
-        val systemInfo = collectSystemInfo(activity, errors)
+        val systemInfo = collectSystemInfo(activity, errors, forceRefreshStatic)
         val displayInfo = collectDisplayInfo(activity, rootView, surfaceView, touchSummary, errors)
         val networkInfo = collectNetworkInfo(activity, errors)
-        val codecs = collectCodecs(errors)
+        val codecs = if (!forceRefreshStatic && cachedCodecs != null) {
+            cachedCodecs!!
+        } else {
+            collectCodecs(errors).also { cachedCodecs = it }
+        }
 
         return HeadunitDiagnosticReport(
             collectedAt = collectedAt,
@@ -337,7 +345,11 @@ object HeadunitDiagnostics {
         )
     }
 
-    private fun collectSystemInfo(context: Context, errors: MutableList<String>): SystemHardwareInfo {
+    private fun collectSystemInfo(
+        context: Context,
+        errors: MutableList<String>,
+        forceRefreshStatic: Boolean
+    ): SystemHardwareInfo {
         val memInfo = ActivityManager.MemoryInfo()
         try {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -357,7 +369,11 @@ object HeadunitDiagnostics {
         }
 
         val cpuSummary = readCpuInfoSummary(errors)
-        val gpuTriple = queryOpenGlInfo(errors)
+        val gpuTriple = if (!forceRefreshStatic && cachedGpuInfo != null) {
+            cachedGpuInfo!!
+        } else {
+            queryOpenGlInfo(errors).also { cachedGpuInfo = it }
+        }
 
         return SystemHardwareInfo(
             androidVersion = Build.VERSION.RELEASE ?: "unknown",

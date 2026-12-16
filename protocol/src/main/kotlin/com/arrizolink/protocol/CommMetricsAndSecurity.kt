@@ -295,6 +295,16 @@ class PairingGate(
 data class PairingCheckResult(val ok: Boolean, val reason: String)
 
 /**
+ * 不可自动恢复的 TLS 证书指纹不匹配异常，用于明确阻断自动重连并提示用户重新校验身份。
+ */
+class CertificateMismatchException(
+    val expectedSha256Hex: String,
+    val actualSha256Hex: String
+) : CertificateException(
+    "服务端 TLS 证书指纹不匹配（期望 ${PairingSecurity.shortFingerprint(expectedSha256Hex)}，实际 ${PairingSecurity.shortFingerprint(actualSha256Hex)}），拒绝连接"
+)
+
+/**
  * 严格证书指纹固定 TrustManager：仅信任与已配对记录 SHA-256 指纹完全一致的服务端证书，严禁信任任意证书。
  */
 class PinnedCertTrustManager(
@@ -311,7 +321,7 @@ class PinnedCertTrustManager(
         }
         val actual = PairingSecurity.sha256FingerprintHex(chain[0])
         if (!actual.equals(expectedSha256Hex, ignoreCase = true)) {
-            throw CertificateException("服务端证书指纹不匹配，拒绝连接")
+            throw CertificateMismatchException(expectedSha256Hex, actual)
         }
     }
 

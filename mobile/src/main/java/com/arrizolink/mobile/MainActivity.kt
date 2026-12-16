@@ -529,10 +529,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildPerfReportText(): String {
         val s = latestServerSnapshot
+        val durSec = if (s.connectionState == ConnectionState.CONNECTED && s.connectedSinceElapsedMs > 0) {
+            (SystemClock.elapsedRealtime() - s.connectedSinceElapsedMs) / 1000L
+        } else 0L
+        val startStr = if (s.connectedSinceWallMs > 0L) {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(s.connectedSinceWallMs))
+        } else "-"
         return buildString {
-            appendLine("=== ArrizoLink P02 手机端通信测试摘要 ===")
+            appendLine("=== ArrizoLink P02.1 手机端通信与稳定性报告 (${BuildConfig.VERSION_NAME}) ===")
             appendLine("时间: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())}")
             appendLine("连接状态: ${s.connectionState.displayName} | 车机: ${s.connectedDeviceName ?: "无"} (${s.connectedRemoteIp ?: "-"})")
+            appendLine("连接开始: $startStr | 持续时长: ${durSec}s")
+            appendLine("心跳统计: 发 ${s.heartbeatsSent} / 收 ${s.heartbeatsReceived} / 超时 ${s.heartbeatTimeouts} | TLS认证异常: ${s.tlsAuthErrorCount}")
+            appendLine("最近断开原因: ${s.lastDisconnectReason.ifBlank { "无" }}")
             appendLine("累计字节: 发送 ${s.bytesSent} B / 接收 ${s.bytesReceived} B")
             appendLine()
             val rtt = s.lastRttSummary
@@ -562,9 +571,16 @@ class MainActivity : AppCompatActivity() {
         val s = latestServerSnapshot
         return JSONObject().apply {
             put("collectedAt", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
+            put("appVersion", BuildConfig.VERSION_NAME)
             put("deviceRole", "mobile")
             put("connectionState", s.connectionState.name)
             put("connectedDeviceName", s.connectedDeviceName ?: "")
+            put("connectedSinceWallMs", s.connectedSinceWallMs)
+            put("heartbeatsSent", s.heartbeatsSent)
+            put("heartbeatsReceived", s.heartbeatsReceived)
+            put("heartbeatTimeouts", s.heartbeatTimeouts)
+            put("tlsAuthErrorCount", s.tlsAuthErrorCount)
+            put("lastDisconnectReason", s.lastDisconnectReason)
             put("bytesSent", s.bytesSent)
             put("bytesReceived", s.bytesReceived)
             s.lastRttSummary?.let { rtt ->

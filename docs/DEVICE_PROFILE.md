@@ -50,10 +50,14 @@
   - 两种模式均完整验证了 `MediaCodec` 创建、配置、启动、解码渲染到 `SurfaceView`（可见动态彩条与帧号）、正常停止与资源释放
   - **重要边界声明**：上述本地 640×360 短序列实测**不能证明**车机具备 720p 或 1080p 持续 30FPS 实时网络解码能力，该能力需在 P03 实机压测验证
 - **应用安装、启动与交互验证**：
-  - `com.arrizolink.headunit`（`0.1.0-p01`，`minSdk=29`，`targetSdk=36`）安装与启动成功，冷启动耗时 `2414ms`
+  - `com.arrizolink.headunit`（已统一升级版本标识为 `0.2.1-p02.1`，`minSdk=29`，`targetSdk=36`）安装与启动成功，P01 冷启动耗时 `2414ms`
   - 车机日间与夜间主题均已有正常渲染截图
   - 返回原厂桌面操作已有日志记录
-  - 权限与组件核查（`headunit_package.txt`）：仅请求并授予 `ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE` 及 AndroidX 签名权限，仅 `.MainActivity` 暴露为 `MAIN/LAUNCHER`
+  - 权限与组件核查（`headunit_package.txt`）：仅请求最小必要权限，仅 `.MainActivity` 暴露为 `MAIN/LAUNCHER`
+- **原厂倒车影像与电源模式实机观察（2026-12-16 日志验证）**：
+  - 倒车影像切换前后双端通信均正常；原厂倒车影像自动接管显示层，退出倒车后自动恢复 ArrizoLink，期间未记录 `MainActivity` 暂停、停止或重建事件（注：尚未验证 P03 实时视频投屏期间的倒车影像兼容性）。
+  - 观察到原厂电源状态：`WAIT_FOR_FINISH(3)`（`ListenerState=12`）、`PWR_MODE_TEMP_ON(6)`（`ListenerState=15`）、`PWR_MODE_TEMPRUN_ENDING(19)`（`ListenerState=19`）；发动机运行期间约 15 分钟未出现原厂关屏倒计时，熄火后单独开启车机存在原厂临时供电保护提示。
+  - TLS 1.3 实机握手成功，耗时 `88ms`；手机端 19:47 与 19:56 两次成功握手的完整 SHA-256 证书指纹完全一致（证书持久化正常）。
 - **车机软件/硬件版本信息（已有记录）**：
   - SOC 软件版本：`S03-1901R-241224`；MCU：`4501260047160`；ECU 应用：`02.03.00`；ECU 硬件：`1.1.0`；ECU 零件号：`703000576AA`；Bootloader：`47.1.6.0`；供应商代码：`9ED`
 

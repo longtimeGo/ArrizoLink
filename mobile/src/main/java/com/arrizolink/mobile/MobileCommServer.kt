@@ -65,7 +65,14 @@ data class ServerSnapshot(
     val connectedDeviceName: String? = null,
     val connectedRemoteIp: String? = null,
     val connectedSinceElapsedMs: Long = 0L,
+    val connectedSinceWallMs: Long = 0L,
     val lastHeartbeatMs: Long = 0L,
+    val lastHeartbeatSentMs: Long = 0L,
+    val heartbeatsSent: Long = 0L,
+    val heartbeatsReceived: Long = 0L,
+    val heartbeatTimeouts: Long = 0L,
+    val tlsAuthErrorCount: Long = 0L,
+    val lastDisconnectReason: String = "",
     val lastRttMs: Double = 0.0,
     val bytesSent: Long = 0L,
     val bytesReceived: Long = 0L,
@@ -92,6 +99,19 @@ class MobileCommServer(
     private val speedTestStopFlag = AtomicBoolean(false)
     private val bytesSent = AtomicLong(0L)
     private val bytesReceived = AtomicLong(0L)
+    private val heartbeatsSent = AtomicLong(0L)
+    private val heartbeatsReceived = AtomicLong(0L)
+    private val heartbeatTimeouts = AtomicLong(0L)
+    private val tlsAuthErrorCount = AtomicLong(0L)
+    private val intentionalClose = AtomicBoolean(false)
+    @Volatile
+    private var intentionalCloseReason: String = ""
+    @Volatile
+    private var lastDisconnectReason: String = ""
+    @Volatile
+    private var connectedSinceWallMs: Long = 0L
+    @Volatile
+    private var lastHeartbeatSentMs: Long = 0L
 
     private var scope: CoroutineScope? = null
     private var controlServerSocket: SSLServerSocket? = null
@@ -529,6 +549,7 @@ class MobileCommServer(
                     }
 
                     ControlMessageType.AUTH_REQUEST -> {
+                        currentStage = ConnStage.AUTHENTICATING
                         val devId = msg.data.optString("deviceId", "")
                         val devName = msg.data.optString("deviceName", "车机设备")
                         val nonce = msg.data.optString("nonce", "")
@@ -536,20 +557,22 @@ class MobileCommServer(
                         val trusted = securityStore.findTrustedDevice(devId)
 
                         if (trusted == null) {
+                            tlsAuthErrorCount.incrementAndGet()
                             sendError(socket, msg.messageId, "DEVICE_NOT_TRUSTED", "车机未配对或已被解除信任")
-                            AppLog.warn("Auth", "拒绝未配对设备认证请求: $remoteIp")
+                            AppLog.warn("Auth", "[$connId] 拒绝未配对设备认证请求: $remoteIp")
                             break
                         }
                         if (!PairingSecurity.verifyAuthHmac(trusted.deviceToken, challenge, devId, nonce, hmac)) {
+                            tlsAuthErrorCount.incrementAndGet()
                             sendError(socket, msg.messageId, "AUTH_FAILED", "设备身份认证失败")
-                            AppLog.warn("Auth", "拒绝凭据校验失败的认证请求: $remoteIp")
+                            AppLog.warn("Auth", "[$connId] 拒绝凭据校验失败的认证请求: $remoteIp")
                             break
                         }
                         // 初期只允许一台车机建立有效会话
                         val existingId = activeDeviceId
                         if (existingId != null && existingId != devId && activeControlSocket?.isClosed == false) {
                             sendError(socket, msg.messageId, "SESSION_BUSY", "当前已有另一台车机连接，请先断开")
-                            AppLog.warn("Auth", "拒绝并发第二台车机连接: $remoteIp")
+                            AppLog.warn("Auth", "[$connId] 拒绝并发第二台车机连接: $remoteIp")
                             break
                         }
                         if (activeControlSocket != null && activeControlSocket !== socket) {
@@ -558,6 +581,8 @@ class MobileCommServer(
 
                         val newSessionId = UUID.randomUUID().toString()
                         val newDataToken = PairingSecurity.generateDeviceToken()
+                        intentionalClose.set(false)
+                        intentionalCloseReason = ""
                         authenticatedSessionId = newSessionId
                         activeControlSocket = socket
                         activeSessionId = newSessionId
@@ -566,8 +591,10 @@ class MobileCommServer(
                         activeDeviceName = devName
                         activeRemoteIp = remoteIp
                         connectedSinceElapsedMs = SystemClock.elapsedRealtime()
+                        connectedSinceWallMs = System.currentTimeMillis()
                         lastHeartbeatMs = SystemClock.elapsedRealtime()
                         currentState = ConnectionState.CONNECTED
+                        currentStage = ConnStage.CONNECTED
                         lastError = null
 
                         securityStore.saveTrustedDevice(
@@ -593,13 +620,14 @@ class MobileCommServer(
                                 }
                             )
                         )
-                        AppLog.info("Auth", "车机身份认证通过，会话已建立: $devName ($remoteIp)")
+                        AppLog.info("Auth", "[$connId] ${ConnStage.CONNECTED} | 车机身份认证通过，会话已建立: $devName ($remoteIp)")
                         emitSnapshot()
                     }
 
                     ControlMessageType.PING -> {
                         if (!requireAuthenticated(socket, msg, authenticatedSessionId)) break
                         lastHeartbeatMs = SystemClock.elapsedRealtime()
+                        heartbeatsReceived.incrementAndGet()
                         sendControlMessage(
                             socket,
                             ControlMessage(
@@ -609,12 +637,15 @@ class MobileCommServer(
                                 data = JSONObject().put("serverTimeMs", System.currentTimeMillis())
                             )
                         )
+                        lastHeartbeatSentMs = SystemClock.elapsedRealtime()
+                        heartbeatsSent.incrementAndGet()
                         emitSnapshot()
                     }
 
                     ControlMessageType.PONG -> {
                         if (!requireAuthenticated(socket, msg, authenticatedSessionId)) break
                         lastHeartbeatMs = SystemClock.elapsedRealtime()
+                        heartbeatsReceived.incrementAndGet()
                         val sentNs = pendingPings.remove(msg.messageId)
                         if (sentNs != null) {
                             val rttMs = (SystemClock.elapsedRealtimeNanos() - sentNs) / 1_000_000.0
@@ -708,7 +739,13 @@ class MobileCommServer(
             } catch (_: Exception) {
             }
         } catch (e: Exception) {
-            if (running.get() && currentStage != ConnStage.TLS_HANDSHAKE_FAILED) {
+            if (intentionalClose.get() || !running.get()) {
+                currentStage = ConnStage.CLOSING
+                AppLog.info(
+                    "Control",
+                    "[$connId] stage=${ConnStage.CLOSING} | 主动关闭/清理会话结束读取循环: ${intentionalCloseReason.ifBlank { e.message ?: "closed" }}"
+                )
+            } else if (currentStage != ConnStage.TLS_HANDSHAKE_FAILED) {
                 AppLog.error(
                     "Control",
                     TlsDiagnostics.formatExceptionDetail(connId, currentStage, "控制通道异常中断(remote=$remoteIp)", e),
@@ -1089,8 +1126,9 @@ class MobileCommServer(
             if (sid != null && lastHb > 0L) {
                 val silentMs = SystemClock.elapsedRealtime() - lastHb
                 if (silentMs > ProtocolConfig.HEARTBEAT_TIMEOUT_MS) {
-                    AppLog.warn("Heartbeat", "车机心跳超时 (${silentMs}ms > ${ProtocolConfig.HEARTBEAT_TIMEOUT_MS}ms)，断开旧会话")
-                    closeActiveSession("心跳超时")
+                    heartbeatTimeouts.incrementAndGet()
+                    AppLog.warn("Heartbeat", "车机心跳超时 (${silentMs}ms > ${ProtocolConfig.HEARTBEAT_TIMEOUT_MS}ms，已收心跳=${heartbeatsReceived.get()})，主动清理旧会话")
+                    closeActiveSession("心跳超时(${silentMs}ms)")
                 }
             }
             // 定期刷新连接时长与配对码倒计时
@@ -1101,6 +1139,9 @@ class MobileCommServer(
     }
 
     private fun closeActiveSession(reason: String) {
+        intentionalClose.set(true)
+        intentionalCloseReason = reason
+        lastDisconnectReason = reason
         speedTestStopFlag.set(true)
         speedTestJob?.cancel()
         speedTestJob = null
@@ -1119,7 +1160,7 @@ class MobileCommServer(
         activeRemoteIp = null
         connectedSinceElapsedMs = 0L
         currentState = ConnectionState.DISCONNECTED
-        AppLog.info("Server", "会话已清理: $reason")
+        AppLog.info("Server", "stage=${ConnStage.CLOSING} | 会话已清理: $reason")
         emitSnapshot()
     }
 
@@ -1138,7 +1179,14 @@ class MobileCommServer(
                 connectedDeviceName = activeDeviceName,
                 connectedRemoteIp = activeRemoteIp,
                 connectedSinceElapsedMs = connectedSinceElapsedMs,
+                connectedSinceWallMs = connectedSinceWallMs,
                 lastHeartbeatMs = lastHeartbeatMs,
+                lastHeartbeatSentMs = lastHeartbeatSentMs,
+                heartbeatsSent = heartbeatsSent.get(),
+                heartbeatsReceived = heartbeatsReceived.get(),
+                heartbeatTimeouts = heartbeatTimeouts.get(),
+                tlsAuthErrorCount = tlsAuthErrorCount.get(),
+                lastDisconnectReason = lastDisconnectReason,
                 lastRttMs = lastRttMs,
                 bytesSent = bytesSent.get(),
                 bytesReceived = bytesReceived.get(),

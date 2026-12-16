@@ -31,6 +31,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -56,6 +58,21 @@ class MainActivity : AppCompatActivity() {
     private var surfaceReady = false
     private var touchEventCount = 0
     private var latestTouchSummary = "尚未触发触摸检测"
+
+    // 后台低频内存采样缓存（45s 周期），严禁在主线程或 3s 心跳回调中调用 Debug.getMemoryInfo()
+    private data class MemorySample(
+        val time: String,
+        val javaHeapUsedMb: Double,
+        val javaHeapMaxMb: Double,
+        val pssMb: Double? // 系统不支持或 memtrack 失败时为 null（显示“未知”）
+    )
+
+    private var memorySamplerJob: Job? = null
+    @Volatile private var latestMemorySample: MemorySample? = null
+    private val memoryHistoryLock = Any()
+    private val memoryHistory = ArrayDeque<MemorySample>(30)
+    private val lifecycleLock = Any()
+    private val lifecycleEvents = ArrayDeque<String>(40)
 
     private lateinit var rootContainer: View
     private lateinit var panelHome: View
@@ -160,31 +177,113 @@ class MainActivity : AppCompatActivity() {
                 scrollLogs.post { scrollLogs.fullScroll(View.FOCUS_DOWN) }
             }
         }
-        AppLog.info("App", "ArrizoLink 车机端启动 (${BuildConfig.VERSION_NAME}, P02)")
+        AppLog.info("App", "ArrizoLink 车机端启动 (${BuildConfig.VERSION_NAME}, P02.1)")
+        recordLifecycleEvent("Activity.onCreate")
 
-        // 回填最近成功连接的手机 IP 与端口
-        securityStore.findMostRecent()?.let { recent ->
-            if (recent.lastHostIp.isNotBlank()) {
+        renderClientState(latestClientSnapshot)
+
+        // 优先渲染主界面：将 Keystore 解密读取、网络探测、首次诊断及后台内存采样全部异步执行，避免启动卡顿
+        uiScope.launch {
+            val recent = withContext(Dispatchers.IO) { securityStore.findMostRecent() }
+            if (recent != null && recent.lastHostIp.isNotBlank() && etPhoneIp.text.isNullOrBlank()) {
                 etPhoneIp.setText(recent.lastHostIp)
                 etPhonePort.setText(recent.lastControlPort.toString())
             }
         }
-
-        renderClientState(latestClientSnapshot)
         refreshHeadunitNetwork()
+        startBackgroundMemorySampler()
 
-        rootContainer.post {
-            tvWindowBadge.text = "窗口: ${rootContainer.width}x${rootContainer.height}"
-            runDiagnostics()
-        }
+        rootContainer.postDelayed({
+            if (!isDestroyed) {
+                tvWindowBadge.text = "窗口: ${rootContainer.width}x${rootContainer.height}"
+                runDiagnostics(forceRefreshStatic = false)
+            }
+        }, 500L)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        recordLifecycleEvent("Activity.onStart")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        recordLifecycleEvent("Activity.onResume")
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // 仅记录生命周期，不因原厂倒车影像/弹窗覆盖而销毁通信会话
+        recordLifecycleEvent("Activity.onPause")
+    }
+
+    override fun onStop() {
+        super.onStop()
+        recordLifecycleEvent("Activity.onStop")
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        recordLifecycleEvent("WindowFocus(hasFocus=$hasFocus)")
     }
 
     override fun onDestroy() {
+        recordLifecycleEvent("Activity.onDestroy")
+        memorySamplerJob?.cancel()
+        memorySamplerJob = null
         stopH264Test()
         commClient.destroy()
         AppLog.setListener(null)
         uiScope.cancel()
         super.onDestroy()
+    }
+
+    private fun recordLifecycleEvent(event: String) {
+        val ts = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
+        val line = "$ts $event"
+        synchronized(lifecycleLock) {
+            if (lifecycleEvents.size >= 40) lifecycleEvents.removeFirst()
+            lifecycleEvents.addLast(line)
+        }
+        AppLog.info("Lifecycle", event)
+    }
+
+    /**
+     * 后台低频内存采样（每 45 秒一次）：严格区分 Java Heap 与 PSS，避免高频触发 memtrack 日志刷屏。
+     */
+    private fun startBackgroundMemorySampler() {
+        memorySamplerJob?.cancel()
+        memorySamplerJob = uiScope.launch(Dispatchers.IO) {
+            delay(2_000L)
+            var pssSupported = true
+            while (isActive) {
+                val rt = Runtime.getRuntime()
+                val heapUsedMb = (rt.totalMemory() - rt.freeMemory()) / (1024.0 * 1024.0)
+                val heapMaxMb = rt.maxMemory() / (1024.0 * 1024.0)
+                val pssMb: Double? = if (pssSupported) {
+                    try {
+                        val mi = Debug.MemoryInfo()
+                        Debug.getMemoryInfo(mi)
+                        if (mi.totalPss > 0) mi.totalPss / 1024.0 else null
+                    } catch (_: Exception) {
+                        pssSupported = false
+                        null
+                    }
+                } else null
+                val sample = MemorySample(
+                    time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()),
+                    javaHeapUsedMb = heapUsedMb,
+                    javaHeapMaxMb = heapMaxMb,
+                    pssMb = pssMb
+                )
+                latestMemorySample = sample
+                synchronized(memoryHistoryLock) {
+                    if (memoryHistory.size >= 30) memoryHistory.removeFirst()
+                    memoryHistory.addLast(sample)
+                }
+                delay(45_000L)
+            }
+        }
     }
 
     private fun applySavedNightMode() {
@@ -295,15 +394,18 @@ class MainActivity : AppCompatActivity() {
             override fun surfaceCreated(holder: SurfaceHolder) {
                 surfaceReady = true
                 tvSurfaceSize.text = "Surface: ${surfaceH264Preview.width}x${surfaceH264Preview.height}"
+                recordLifecycleEvent("Surface.created(${surfaceH264Preview.width}x${surfaceH264Preview.height})")
             }
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
                 surfaceReady = true
                 tvSurfaceSize.text = "Surface: ${width}x${height}"
+                recordLifecycleEvent("Surface.changed(${width}x${height})")
             }
 
             override fun surfaceDestroyed(holder: SurfaceHolder) {
                 surfaceReady = false
+                recordLifecycleEvent("Surface.destroyed")
                 stopH264Test()
             }
         })
@@ -424,7 +526,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // P01 能力检测与 H.264 实测按钮
-        findViewById<Button>(R.id.btnRunDetect).setOnClickListener { runDiagnostics() }
+        findViewById<Button>(R.id.btnRunDetect).setOnClickListener { runDiagnostics(forceRefreshStatic = true) }
         findViewById<Button>(R.id.btnRunH264Hw).setOnClickListener { startH264Test(preferHardware = true) }
         findViewById<Button>(R.id.btnRunH264Auto).setOnClickListener { startH264Test(preferHardware = false) }
         findViewById<Button>(R.id.btnStopH264).setOnClickListener { stopH264Test() }
@@ -549,19 +651,37 @@ class MainActivity : AppCompatActivity() {
             containerDiscoveredDevices.addView(btn)
         }
 
-        tvHuPerfReport.text = buildPerfReportText()
+        // 仅在通信测试页可见或测试结束时更新长报告文本，减少 3 秒心跳导致的无意义 UI 刷新
+        if (panelPerfTest.visibility == View.VISIBLE || s.lastSpeedTestResult != null) {
+            tvHuPerfReport.text = buildPerfReportText()
+        }
     }
 
     private fun buildPerfReportText(): String {
         val s = latestClientSnapshot
-        val memInfo = Debug.MemoryInfo()
-        Debug.getMemoryInfo(memInfo)
-        val pssMb = memInfo.totalPss / 1024.0
+        val mem = latestMemorySample
+        val heapText = if (mem != null) {
+            String.format(Locale.US, "JavaHeap %.1f/%.0f MB", mem.javaHeapUsedMb, mem.javaHeapMaxMb)
+        } else {
+            val rt = Runtime.getRuntime()
+            String.format(Locale.US, "JavaHeap %.1f/%.0f MB", (rt.totalMemory() - rt.freeMemory()) / 1048576.0, rt.maxMemory() / 1048576.0)
+        }
+        val pssText = mem?.pssMb?.let { String.format(Locale.US, "PSS %.1f MB (后台采样 %s)", it, mem.time) } ?: "PSS 未知"
+        val startStr = if (s.connectedSinceWallMs > 0L) {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(s.connectedSinceWallMs))
+        } else "-"
+        val durSec = if (s.state == ConnectionState.CONNECTED && s.connectedSinceElapsedMs > 0L) {
+            (SystemClock.elapsedRealtime() - s.connectedSinceElapsedMs) / 1000L
+        } else 0L
         return buildString {
-            appendLine("=== ArrizoLink P02 车机端通信性能测试报告 ===")
-            appendLine("时间: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())}")
+            appendLine("=== ArrizoLink P02.1 车机端通信与稳定性报告 (${BuildConfig.VERSION_NAME}) ===")
+            appendLine("报告时间: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())}")
             appendLine("连接状态: ${s.state.displayName} | 手机: ${s.serverDeviceName ?: "-"} (${s.targetHost}:${s.targetControlPort})")
-            appendLine("当前进程 PSS 内存: ${String.format(Locale.US, "%.1f", pssMb)} MB | 累计流量: 发 ${HeadunitDiagnosticReport.formatBytes(s.bytesSent)} / 收 ${HeadunitDiagnosticReport.formatBytes(s.bytesReceived)}")
+            appendLine("连接开始: $startStr | 持续时长: ${durSec}s")
+            appendLine("心跳统计: 发送 ${s.heartbeatsSent} / 接收 ${s.heartbeatsReceived} / 超时 ${s.heartbeatTimeouts} | 停止原因: ${s.heartbeatStopReason.ifBlank { "运行中/无" }}")
+            appendLine("稳定性统计: 异常断开 ${s.abnormalDisconnects} | 自动重连 ${s.autoReconnects} | TLS认证异常 ${s.tlsAuthErrorCount}")
+            appendLine("最近断开原因: ${s.lastDisconnectReason.ifBlank { "无" }}")
+            appendLine("内存采样: $heapText | $pssText | 累计流量: 发 ${HeadunitDiagnosticReport.formatBytes(s.bytesSent)} / 收 ${HeadunitDiagnosticReport.formatBytes(s.bytesReceived)}")
             appendLine()
             val rtt = s.lastRttSummary
             if (rtt != null) {
@@ -608,19 +728,44 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildPerfReportJson(): String {
         val s = latestClientSnapshot
-        val memInfo = Debug.MemoryInfo()
-        Debug.getMemoryInfo(memInfo)
+        val mem = latestMemorySample
         val histArr = JSONArray()
         commClient.getPerfHistory().forEach { histArr.put(HeadunitCommClient.throughputResultToJson(it)) }
+        val memHistArr = JSONArray()
+        synchronized(memoryHistoryLock) {
+            memoryHistory.forEach { m ->
+                memHistArr.put(JSONObject().apply {
+                    put("time", m.time)
+                    put("javaHeapUsedMb", m.javaHeapUsedMb)
+                    put("javaHeapMaxMb", m.javaHeapMaxMb)
+                    put("pssMb", m.pssMb ?: JSONObject.NULL)
+                })
+            }
+        }
+        val lifecycleArr = JSONArray(synchronized(lifecycleLock) { lifecycleEvents.toList() })
         return JSONObject().apply {
             put("collectedAt", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
+            put("appVersion", BuildConfig.VERSION_NAME)
             put("deviceRole", "headunit")
             put("connectionState", s.state.name)
             put("targetHost", s.targetHost)
             put("targetControlPort", s.targetControlPort)
-            put("processPssKb", memInfo.totalPss)
+            put("connectedSinceWallMs", s.connectedSinceWallMs)
+            put("heartbeatsSent", s.heartbeatsSent)
+            put("heartbeatsReceived", s.heartbeatsReceived)
+            put("heartbeatTimeouts", s.heartbeatTimeouts)
+            put("heartbeatStopReason", s.heartbeatStopReason)
+            put("abnormalDisconnects", s.abnormalDisconnects)
+            put("autoReconnects", s.autoReconnects)
+            put("tlsAuthErrorCount", s.tlsAuthErrorCount)
+            put("lastDisconnectReason", s.lastDisconnectReason)
+            put("javaHeapUsedMb", mem?.javaHeapUsedMb ?: 0.0)
+            put("pssMb", mem?.pssMb ?: JSONObject.NULL)
             put("bytesSent", s.bytesSent)
             put("bytesReceived", s.bytesReceived)
+            put("memoryHistory", memHistArr)
+            put("networkEvents", JSONArray(commClient.getNetworkEvents()))
+            put("lifecycleEvents", lifecycleArr)
             s.lastRttSummary?.let { rtt ->
                 put("rttTest", JSONObject().apply {
                     put("totalSent", rtt.totalSent)
@@ -664,7 +809,7 @@ class MainActivity : AppCompatActivity() {
         h264Job = null
     }
 
-    private fun runDiagnostics() {
+    private fun runDiagnostics(forceRefreshStatic: Boolean = false) {
         tvWindowBadge.text = "窗口: ${rootContainer.width}x${rootContainer.height}"
         uiScope.launch {
             val report = withContext(Dispatchers.IO) {
@@ -673,7 +818,8 @@ class MainActivity : AppCompatActivity() {
                     rootView = rootContainer,
                     surfaceView = surfaceH264Preview,
                     touchSummary = latestTouchSummary,
-                    lastH264Test = latestH264Result
+                    lastH264Test = latestH264Result,
+                    forceRefreshStatic = forceRefreshStatic
                 )
             }
             val netSnap = withContext(Dispatchers.IO) { HeadunitNetworkHelper.inspect(this@MainActivity) }

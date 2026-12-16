@@ -119,19 +119,22 @@ class MobileLinkService : Service() {
             if (wakeLock == null) {
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ArrizoLink:MobileLinkWakeLock").apply {
                     setReferenceCounted(false)
-                    // 设定 4 小时安全上限，服务停止时主动 release
-                    acquire(4 * 60 * 60 * 1000L)
                 }
+            }
+            if (wakeLock?.isHeld != true) {
+                // 设定 4 小时安全上限，服务停止时主动 release，不重复申请
+                wakeLock?.acquire(4 * 60 * 60 * 1000L)
             }
             val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
             if (wm != null && wifiLock == null) {
-                val mode = WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                wifiLock = wm.createWifiLock(mode, "ArrizoLink:MobileWifiLock").apply {
+                wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "ArrizoLink:MobileWifiLock").apply {
                     setReferenceCounted(false)
-                    acquire()
                 }
             }
-            AppLog.info("KeepAlive", "已申请 PARTIAL_WAKE_LOCK 与 WIFI_MODE_FULL_LOW_LATENCY 保活锁")
+            if (wifiLock?.isHeld != true) {
+                wifiLock?.acquire()
+            }
+            AppLog.info("KeepAlive", "保活锁已就绪 (wakeLock=${wakeLock?.isHeld}, wifiLock=${wifiLock?.isHeld})")
         } catch (e: Exception) {
             AppLog.warn("KeepAlive", "申请保活锁异常: ${e.message}")
         }

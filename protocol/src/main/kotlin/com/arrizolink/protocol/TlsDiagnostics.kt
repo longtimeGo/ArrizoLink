@@ -23,6 +23,9 @@ object ConnStage {
     const val PAIR_REQUEST_SENT = "PAIR_REQUEST_SENT"
     const val PAIR_REQUEST_RECEIVED = "PAIR_REQUEST_RECEIVED"
     const val PAIR_CONFIRM_SHOWN = "PAIR_CONFIRM_SHOWN"
+    const val AUTHENTICATING = "AUTHENTICATING"
+    const val CONNECTED = "CONNECTED"
+    const val CLOSING = "CLOSING"
 }
 
 object TlsDiagnostics {

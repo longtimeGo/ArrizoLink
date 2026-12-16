@@ -19,8 +19,8 @@ object ProtocolConfig {
     /** 心跳周期（毫秒） */
     const val HEARTBEAT_INTERVAL_MS = 3_000L
 
-    /** 心跳超时（毫秒） */
-    const val HEARTBEAT_TIMEOUT_MS = 10_000L
+    /** 心跳超时（毫秒）：P02.1 双端统一调整为 15 秒以提高短时无线波动容忍度 */
+    const val HEARTBEAT_TIMEOUT_MS = 15_000L
 
     /** TCP 建连超时（毫秒） */
     const val TCP_CONNECT_TIMEOUT_MS = 5_000L

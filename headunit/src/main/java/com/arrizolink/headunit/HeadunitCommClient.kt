@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Debug
 import android.os.SystemClock
+import com.arrizolink.protocol.CertificateMismatchException
 import com.arrizolink.protocol.ConnStage
 import com.arrizolink.protocol.ConnectionState
 import com.arrizolink.protocol.ControlFrameCodec
@@ -64,7 +65,17 @@ data class ClientSnapshot(
     val serverDeviceName: String? = null,
     val paired: Boolean = false,
     val connectedSinceElapsedMs: Long = 0L,
+    val connectedSinceWallMs: Long = 0L,
     val lastHeartbeatMs: Long = 0L,
+    val lastHeartbeatSentMs: Long = 0L,
+    val heartbeatsSent: Long = 0L,
+    val heartbeatsReceived: Long = 0L,
+    val heartbeatTimeouts: Long = 0L,
+    val heartbeatStopReason: String = "",
+    val abnormalDisconnects: Int = 0,
+    val autoReconnects: Int = 0,
+    val tlsAuthErrorCount: Int = 0,
+    val lastDisconnectReason: String = "",
     val lastRttMs: Double = 0.0,
     val bytesSent: Long = 0L,
     val bytesReceived: Long = 0L,
@@ -101,9 +112,17 @@ class HeadunitCommClient(
     private val heartbeatTimeoutsDuringSpeedTest = AtomicInteger(0)
     private val abnormalDisconnectCount = AtomicInteger(0)
     private val autoReconnectCount = AtomicInteger(0)
+    private val tlsAuthErrorCount = AtomicInteger(0)
+    private val heartbeatsSent = AtomicLong(0L)
+    private val heartbeatsReceived = AtomicLong(0L)
+    private val heartbeatTimeoutsTotal = AtomicLong(0L)
     private val speedTestStopFlag = AtomicBoolean(false)
+    private val intentionalClose = AtomicBoolean(false)
     private val historyPrefs = appContext.getSharedPreferences("arrizolink_headunit_perf_history", Context.MODE_PRIVATE)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var cachedPerfHistory: List<ThroughputResult>? = null
+    private val networkEventsLock = Any()
+    private val networkEvents = ArrayDeque<String>(30)
 
     init {
         registerLanNetworkRecoveryCallback()
@@ -125,7 +144,11 @@ class HeadunitCommClient(
     @Volatile private var serverDeviceId: String? = null
     @Volatile private var serverDeviceName: String? = null
     @Volatile private var connectedSinceElapsedMs = 0L
+    @Volatile private var connectedSinceWallMs = 0L
     @Volatile private var lastHeartbeatMs = 0L
+    @Volatile private var lastHeartbeatSentMs = 0L
+    @Volatile private var heartbeatStopReason = ""
+    @Volatile private var lastDisconnectReason = ""
     @Volatile private var lastRttMs = 0.0
     @Volatile private var currentSendMbps = 0.0
     @Volatile private var currentRecvMbps = 0.0
@@ -260,6 +283,9 @@ class HeadunitCommClient(
      * 用户主动断开连接：立即停止自动重连与所有测试任务。
      */
     fun disconnect(manual: Boolean = true) {
+        intentionalClose.set(true)
+        lastDisconnectReason = if (manual) "MANUAL_DISCONNECT: 车机端主动断开" else "CLOSING: 会话关闭"
+        heartbeatStopReason = lastDisconnectReason
         if (manual) {
             reconnectPolicy.onManualDisconnect()
         }
@@ -329,6 +355,7 @@ class HeadunitCommClient(
                 .build()
             val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
+                    recordNetworkEvent("网络可用: $network")
                     AppLog.info("NetEvent", "车机局域网网络已可用: net=$network")
                     if (state == ConnectionState.RECONNECTING && reconnectPolicy.shouldReconnect() && targetHost.isNotBlank()) {
                         AppLog.info("Reconnect", "检测到车机网络恢复，立即触发快速重连至 $targetHost:$targetControlPort")
@@ -347,6 +374,7 @@ class HeadunitCommClient(
                 }
 
                 override fun onLost(network: Network) {
+                    recordNetworkEvent("网络断开: $network")
                     AppLog.warn("NetEvent", "车机局域网网络已断开: net=$network")
                 }
             }
@@ -368,22 +396,35 @@ class HeadunitCommClient(
         }
     }
 
+    fun recordNetworkEvent(event: String) {
+        val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        synchronized(networkEventsLock) {
+            if (networkEvents.size >= 30) networkEvents.removeFirst()
+            networkEvents.addLast("$ts $event")
+        }
+    }
+
+    fun getNetworkEvents(): List<String> = synchronized(networkEventsLock) { networkEvents.toList() }
+
     fun getPerfHistory(): List<ThroughputResult> {
-        val raw = historyPrefs.getString("history_json", null) ?: return emptyList()
+        cachedPerfHistory?.let { return it }
+        val raw = historyPrefs.getString("history_json", null) ?: return emptyList<ThroughputResult>().also { cachedPerfHistory = it }
         return try {
             val arr = JSONArray(raw)
-            (0 until arr.length()).map { parseThroughputResult(arr.getJSONObject(it)) }
+            (0 until arr.length()).map { parseThroughputResult(arr.getJSONObject(it)) }.also { cachedPerfHistory = it }
         } catch (_: Exception) {
             emptyList()
         }
     }
 
     fun clearPerfHistory() {
+        cachedPerfHistory = emptyList()
         historyPrefs.edit().remove("history_json").apply()
     }
 
     private fun appendPerfHistory(result: ThroughputResult) {
         val list = (listOf(result) + getPerfHistory()).take(20)
+        cachedPerfHistory = list
         val arr = JSONArray()
         list.forEach { arr.put(throughputResultToJson(it)) }
         historyPrefs.edit().putString("history_json", arr.toString()).apply()
@@ -568,22 +609,30 @@ class HeadunitCommClient(
         pairingCode: String?,
         expectedServerDeviceId: String?
     ) {
-        val trustedCandidate = if (expectedServerDeviceId != null) {
+        val rawCandidate = if (expectedServerDeviceId != null) {
             securityStore.findByDeviceId(expectedServerDeviceId)
         } else {
             securityStore.listTrustedMobiles().firstOrNull { it.lastHostIp == host }
                 ?: securityStore.findMostRecent()
         }
+        // 严格校验本地信任记录有效性（必须同时具备非空凭据与 64 位 SHA-256 指纹）
+        val trustedCandidate = rawCandidate?.takeIf {
+            it.deviceToken.isNotBlank() && it.serverCertSha256Hex.length == 64
+        }
 
         val isPairingAttempt = !pairingCode.isNullOrBlank()
         if (!isPairingAttempt && trustedCandidate == null) {
             if (connectionGeneration.get() == gen) {
+                reconnectPolicy.onManualDisconnect()
                 state = ConnectionState.ERROR
-                lastError = "尚未与该手机配对，请先在手机端生成 6 位配对码并在此输入完成首次配对"
+                lastDisconnectReason = "UNPAIRED_NO_CODE: 未配对且未输入配对码"
+                lastError = "未配对设备：请先在手机端生成 6 位配对码并在此输入后再连接（未发起 TCP/TLS 连接）"
+                AppLog.warn("Client", "阻止连接：$lastError")
                 emitSnapshot()
             }
             return
         }
+        intentionalClose.set(false)
 
         state = if (isPairingAttempt) ConnectionState.PAIRING else ConnectionState.CONNECTING
         emitSnapshot()
@@ -717,8 +766,11 @@ class HeadunitCommClient(
             targetDataPort = authResp.data.optInt("dataPort", targetDataPort)
             pinnedCertHex = trusted.serverCertSha256Hex
             connectedSinceElapsedMs = SystemClock.elapsedRealtime()
+            connectedSinceWallMs = System.currentTimeMillis()
             lastHeartbeatMs = SystemClock.elapsedRealtime()
+            heartbeatStopReason = ""
             state = ConnectionState.CONNECTED
+            currentStage = ConnStage.CONNECTED
             lastError = null
             reconnectPolicy.onConnected()
 
@@ -765,22 +817,43 @@ class HeadunitCommClient(
             }
         } catch (e: Exception) {
             if (connectionGeneration.get() == gen) {
+                if (intentionalClose.get()) {
+                    AppLog.info("Client", "[$connId] stage=${ConnStage.CLOSING} | 主动关闭连接结束读取循环: $lastDisconnectReason")
+                    return
+                }
+                val certMismatch = hasCauseOfType(e, CertificateMismatchException::class.java) ||
+                    hasCauseOfType(e, java.security.cert.CertificateException::class.java)
                 val detail = TlsDiagnostics.formatExceptionDetail(
                     connId = connId,
                     stage = currentStage,
-                    closeInfo = "headunit-client 异常中断(target=$host:$port, isPairing=$isPairingAttempt)",
+                    closeInfo = "headunit-client 异常中断(target=$host:$port, isPairing=$isPairingAttempt, certMismatch=$certMismatch)",
                     throwable = e
                 )
                 AppLog.error("Client", detail, e)
-                val msg = "${e.javaClass.simpleName}: ${e.message ?: "连接中断"} ($currentStage)"
-                lastError = msg
-                // 首次配对失败或明确认证拒绝不盲目无限重连，提示用户处理
-                if (isPairingAttempt || msg.contains("配对") || msg.contains("认证")) {
+
+                if (certMismatch) {
+                    // 证书指纹不匹配属于不可自动恢复的身份认证异常：立即停止自动重连，不自动覆盖旧信任记录
+                    tlsAuthErrorCount.incrementAndGet()
+                    reconnectPolicy.onManualDisconnect()
+                    lastDisconnectReason = "AUTH_ERROR: TLS证书指纹不匹配"
+                    lastError = "服务端 TLS 证书指纹与已保存记录不匹配，已停止自动重连。请核对手机身份后输入新配对码重新配对（未自动覆盖旧信任记录）"
                     state = ConnectionState.ERROR
                     closeSocketsOnly()
                     emitSnapshot()
                 } else {
-                    scheduleReconnectIfAllowed(gen, msg)
+                    val msg = "${e.javaClass.simpleName}: ${e.message ?: "连接中断"} ($currentStage)"
+                    lastError = msg
+                    if (isPairingAttempt || msg.contains("配对") || msg.contains("认证")) {
+                        tlsAuthErrorCount.incrementAndGet()
+                        reconnectPolicy.onManualDisconnect()
+                        lastDisconnectReason = "AUTH_ERROR: $msg"
+                        state = ConnectionState.ERROR
+                        closeSocketsOnly()
+                        emitSnapshot()
+                    } else {
+                        lastDisconnectReason = "NETWORK_ERROR: $msg"
+                        scheduleReconnectIfAllowed(gen, msg)
+                    }
                 }
             }
         } finally {
@@ -797,6 +870,7 @@ class HeadunitCommClient(
         when (msg.type) {
             ControlMessageType.PONG -> {
                 lastHeartbeatMs = SystemClock.elapsedRealtime()
+                heartbeatsReceived.incrementAndGet()
                 val sentNs = pendingPings.remove(msg.messageId)
                 if (sentNs != null) {
                     val rttMs = (SystemClock.elapsedRealtimeNanos() - sentNs) / 1_000_000.0
@@ -810,6 +884,7 @@ class HeadunitCommClient(
             }
             ControlMessageType.PING -> {
                 lastHeartbeatMs = SystemClock.elapsedRealtime()
+                heartbeatsReceived.incrementAndGet()
                 sendControlMessage(
                     sock,
                     ControlMessage(
@@ -867,10 +942,12 @@ class HeadunitCommClient(
                 delay(ProtocolConfig.HEARTBEAT_INTERVAL_MS)
                 val silentMs = SystemClock.elapsedRealtime() - lastHeartbeatMs
                 if (silentMs > ProtocolConfig.HEARTBEAT_TIMEOUT_MS) {
+                    heartbeatTimeoutsTotal.incrementAndGet()
                     if (speedTestRunning) {
                         heartbeatTimeoutsDuringSpeedTest.incrementAndGet()
                     }
-                    AppLog.warn("Heartbeat", "控制通道心跳超时 (${silentMs}ms)，触发重连")
+                    heartbeatStopReason = "HEARTBEAT_TIMEOUT(${silentMs}ms > ${ProtocolConfig.HEARTBEAT_TIMEOUT_MS}ms)"
+                    AppLog.warn("Heartbeat", "控制通道心跳超时 ($heartbeatStopReason，已发=${heartbeatsSent.get()}，已收=${heartbeatsReceived.get()})，触发重连")
                     closeQuietly(sock)
                     break
                 }
@@ -885,13 +962,31 @@ class HeadunitCommClient(
                             sessionId = sid
                         )
                     )
+                    lastHeartbeatSentMs = SystemClock.elapsedRealtime()
+                    heartbeatsSent.incrementAndGet()
                 } catch (e: Exception) {
-                    AppLog.warn("Heartbeat", "心跳发送失败: ${e.message}")
+                    heartbeatStopReason = "SEND_FAILED(${e.javaClass.simpleName}: ${e.message})"
+                    AppLog.warn("Heartbeat", "心跳发送失败: $heartbeatStopReason")
                     closeQuietly(sock)
                     break
                 }
             }
+            if (heartbeatStopReason.isBlank()) {
+                heartbeatStopReason = "LOOP_ENDED(genChanged=${connectionGeneration.get() != gen}, closed=${sock.isClosed})"
+            }
+            AppLog.info("Heartbeat", "心跳任务结束: reason=$heartbeatStopReason")
         }
+    }
+
+    private fun <T : Throwable> hasCauseOfType(throwable: Throwable?, target: Class<T>): Boolean {
+        var cur = throwable
+        var depth = 0
+        while (cur != null && depth < 10) {
+            if (target.isInstance(cur)) return true
+            cur = cur.cause
+            depth++
+        }
+        return false
     }
 
     private fun scheduleReconnectIfAllowed(gen: Long, reason: String) {
@@ -1252,7 +1347,17 @@ class HeadunitCommClient(
                 serverDeviceName = serverDeviceName,
                 paired = paired,
                 connectedSinceElapsedMs = connectedSinceElapsedMs,
+                connectedSinceWallMs = connectedSinceWallMs,
                 lastHeartbeatMs = lastHeartbeatMs,
+                lastHeartbeatSentMs = lastHeartbeatSentMs,
+                heartbeatsSent = heartbeatsSent.get(),
+                heartbeatsReceived = heartbeatsReceived.get(),
+                heartbeatTimeouts = heartbeatTimeoutsTotal.get(),
+                heartbeatStopReason = heartbeatStopReason,
+                abnormalDisconnects = abnormalDisconnectCount.get(),
+                autoReconnects = autoReconnectCount.get(),
+                tlsAuthErrorCount = tlsAuthErrorCount.get(),
+                lastDisconnectReason = lastDisconnectReason,
                 lastRttMs = lastRttMs,
                 bytesSent = bytesSent.get(),
                 bytesReceived = bytesReceived.get(),

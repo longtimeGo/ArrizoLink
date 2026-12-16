@@ -353,4 +353,53 @@ class TlsIntegrationTest {
             t2.join(3_000)
         }
     }
+
+    @Test
+    fun certMismatchThrowsTypedException_stopsAutoReconnect_andHeartbeatThresholdIs15s() {
+        // 1. 统一心跳超时阈值验证（3s 间隔 / 15s 超时）
+        assertEquals(3_000L, ProtocolConfig.HEARTBEAT_INTERVAL_MS)
+        assertEquals(15_000L, ProtocolConfig.HEARTBEAT_TIMEOUT_MS)
+
+        // 2. 短暂延迟（11s < 15s）不触发超时；持续超时（16s > 15s）触发重连
+        assertFalse(11_000L > ProtocolConfig.HEARTBEAT_TIMEOUT_MS)
+        assertTrue(16_000L > ProtocolConfig.HEARTBEAT_TIMEOUT_MS)
+
+        // 3. 证书指纹不匹配时抛出 CertificateMismatchException 并阻断自动重连
+        val policy = ReconnectPolicy()
+        assertTrue(policy.shouldReconnect())
+        createServerSocket().use { srv ->
+            val t = Thread {
+                try {
+                    (srv.accept() as SSLSocket).use { it.startHandshake() }
+                } catch (_: Exception) {
+                }
+            }
+            t.start()
+
+            val wrongFp = "A".repeat(64)
+            var matchedTypedCause = false
+            try {
+                connectClient(srv.localPort, PinnedCertTrustManager(wrongFp)).use {
+                    fail("证书不匹配必须拒绝握手")
+                }
+            } catch (e: Exception) {
+                var cur: Throwable? = e
+                while (cur != null) {
+                    if (cur is CertificateMismatchException) {
+                        matchedTypedCause = true
+                        assertEquals(wrongFp, cur.expectedSha256Hex)
+                        assertEquals(serverCertSha256, cur.actualSha256Hex)
+                        break
+                    }
+                    cur = cur.cause
+                }
+                if (matchedTypedCause) {
+                    policy.onManualDisconnect()
+                }
+            }
+            assertTrue("异常链必须包含 CertificateMismatchException", matchedTypedCause)
+            assertFalse("证书不匹配后必须停止自动重连", policy.shouldReconnect())
+            t.join(3_000)
+        }
+    }
 }

@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Debug
 import android.os.SystemClock
+import android.view.Surface
 import com.arrizolink.protocol.CertificateMismatchException
 import com.arrizolink.protocol.ConnStage
 import com.arrizolink.protocol.ConnectionState
@@ -27,6 +28,9 @@ import com.arrizolink.protocol.RttSummary
 import com.arrizolink.protocol.ThroughputCalculator
 import com.arrizolink.protocol.ThroughputResult
 import com.arrizolink.protocol.TlsDiagnostics
+import com.arrizolink.protocol.VideoFramePacket
+import com.arrizolink.protocol.VideoSessionState
+import com.arrizolink.protocol.VideoStreamConfig
 import com.arrizolink.protocol.WifiBandUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +91,10 @@ data class ClientSnapshot(
     val lastSpeedTestResult: ThroughputResult? = null,
     val speedTestRunning: Boolean = false,
     val rttTestRunning: Boolean = false,
+    val videoState: VideoSessionState = VideoSessionState.IDLE,
+    val videoConfig: VideoStreamConfig? = null,
+    val videoStats: HeadunitVideoStats = HeadunitVideoStats(),
+    val videoNotice: String? = null,
     val lastError: String? = null
 )
 
@@ -133,9 +141,31 @@ class HeadunitCommClient(
 
     @Volatile private var controlSocket: SSLSocket? = null
     @Volatile private var dataSocket: SSLSocket? = null
+    @Volatile private var videoSocket: SSLSocket? = null
     @Volatile private var sessionId: String? = null
     @Volatile private var dataChannelToken: String? = null
     @Volatile private var pinnedCertHex: String? = null
+    @Volatile private var activeVideoStreamId: Int = 0
+    @Volatile private var videoState: VideoSessionState = VideoSessionState.IDLE
+    @Volatile private var videoConfig: VideoStreamConfig? = null
+    @Volatile private var videoStats: HeadunitVideoStats = HeadunitVideoStats()
+    @Volatile private var videoNotice: String? = null
+    @Volatile var onVideoSizeChanged: ((Int, Int) -> Unit)? = null
+    @Volatile var onVideoAutoOpenRequested: (() -> Unit)? = null
+
+    private val videoDecoder = HeadunitVideoDecoder(
+        onVideoSizeChanged = { w, h -> onVideoSizeChanged?.invoke(w, h) },
+        onStatsUpdated = { st ->
+            videoStats = st
+            emitSnapshot()
+        },
+        onRequestKeyFrame = { reason -> requestKeyFrame(reason) },
+        onDecoderError = { err ->
+            videoState = VideoSessionState.ERROR
+            videoNotice = err
+            emitSnapshot()
+        }
+    )
 
     @Volatile private var state = ConnectionState.DISCONNECTED
     @Volatile private var targetHost = ""
@@ -166,6 +196,7 @@ class HeadunitCommClient(
     private var discoveryJob: Job? = null
     private var rttTestJob: Job? = null
     private var speedTestJob: Job? = null
+    private var videoReceiveJob: Job? = null
 
     fun getHeadunitDisplayName(): String {
         val prefs = appContext.getSharedPreferences("arrizolink_headunit_prefs", Context.MODE_PRIVATE)
@@ -602,6 +633,160 @@ class HeadunitCommClient(
         emitSnapshot()
     }
 
+    // ==================== P03 实时视频投屏接收与解码管理 ====================
+
+    fun attachVideoSurface(surface: Surface?) {
+        videoDecoder.attachSurface(surface)
+    }
+
+    fun detachVideoSurface() {
+        videoDecoder.detachSurface()
+    }
+
+    fun requestKeyFrame(reason: String = "车机请求关键帧") {
+        val sock = controlSocket ?: return
+        val sid = sessionId ?: return
+        if (state != ConnectionState.CONNECTED || activeVideoStreamId == 0) return
+        scope.launch {
+            try {
+                sendControlMessage(
+                    sock,
+                    ControlMessage(
+                        type = ControlMessageType.VIDEO_KEYFRAME_REQUEST,
+                        sessionId = sid,
+                        data = JSONObject().apply {
+                            put("streamId", activeVideoStreamId)
+                            put("reason", reason)
+                        }
+                    )
+                )
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun requestVideoStop(reason: String = "车机端主动退出投屏") {
+        val sock = controlSocket
+        val sid = sessionId
+        val streamId = activeVideoStreamId
+        stopVideoReceivingOnly(reason)
+        if (sock != null && sid != null && streamId != 0) {
+            scope.launch {
+                try {
+                    sendControlMessage(
+                        sock,
+                        ControlMessage(
+                            type = ControlMessageType.VIDEO_STOP,
+                            sessionId = sid,
+                            data = JSONObject().apply {
+                                put("streamId", streamId)
+                                put("reason", reason)
+                            }
+                        )
+                    )
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun startVideoReceiving(streamId: Int, videoDataPort: Int) {
+        if (speedTestRunning) {
+            stopSpeedTest()
+        }
+        stopVideoReceivingOnly(null)
+        activeVideoStreamId = streamId
+        videoState = VideoSessionState.STARTING
+        videoNotice = "正在建立视频专用 TLS 数据通道..."
+        videoStats = HeadunitVideoStats()
+        videoDecoder.startSession(streamId)
+        emitSnapshot()
+        onVideoAutoOpenRequested?.invoke()
+
+        val sid = sessionId ?: return
+        val token = dataChannelToken ?: return
+        val certHex = pinnedCertHex ?: return
+
+        videoReceiveJob = scope.launch {
+            var vs: SSLSocket? = null
+            try {
+                vs = openTlsSocket(
+                    TlsDiagnostics.newConnectionId(),
+                    targetHost,
+                    videoDataPort,
+                    PinnedCertTrustManager(certHex)
+                )
+                videoSocket = vs
+                val authBytes = "$sid|$token|VIDEO".toByteArray(Charsets.UTF_8)
+                DataFrameCodec.writeFrame(vs.outputStream, DataFrameType.AUTH, 0, SystemClock.elapsedRealtimeNanos(), authBytes)
+                val ack = DataFrameCodec.readFrame(vs.inputStream)
+                if (ack.frameType != DataFrameType.AUTH_OK) {
+                    throw IllegalStateException("视频数据通道会话认证被拒绝")
+                }
+                vs.soTimeout = 10_000
+                videoState = VideoSessionState.STREAMING
+                videoNotice = null
+                AppLog.info("Video", "车机视频数据通道已认证就绪 (streamId=$streamId, port=$videoDataPort)")
+                emitSnapshot()
+
+                val reusableBuf = ByteArray(ProtocolConfig.MAX_DATA_PAYLOAD_BYTES)
+                val input = vs.inputStream
+                while (isActive && activeVideoStreamId == streamId && !vs.isClosed) {
+                    val frame = try {
+                        DataFrameCodec.readFrame(input, reusableBuf)
+                    } catch (_: SocketTimeoutException) {
+                        // 手机息屏或静态画面无新帧时允许读超时，继续等待
+                        continue
+                    }
+                    bytesReceived.addAndGet((frame.payloadLength + DataFrameCodec.HEADER_BYTES).toLong())
+                    val frameStreamId = frame.flags and 0xFFFF
+                    if (frameStreamId != 0 && frameStreamId != streamId) continue
+                    when (frame.frameType) {
+                        DataFrameType.VIDEO_CONFIG_DATA,
+                        DataFrameType.VIDEO_FRAME_IDR,
+                        DataFrameType.VIDEO_FRAME_DELTA -> {
+                            val payloadCopy = frame.payload.copyOf(frame.payloadLength)
+                            videoDecoder.enqueuePacket(
+                                VideoFramePacket(
+                                    streamId = streamId,
+                                    sequence = frame.sequence,
+                                    ptsUs = frame.timestampNs,
+                                    frameType = frame.frameType,
+                                    data = payloadCopy
+                                )
+                            )
+                        }
+                        else -> Unit
+                    }
+                }
+            } catch (e: Exception) {
+                if (activeVideoStreamId == streamId && !intentionalClose.get()) {
+                    AppLog.warn("Video", "车机视频数据通道中断: ${e.message}")
+                    videoState = VideoSessionState.ERROR
+                    videoNotice = "视频流中断: ${e.message}"
+                    emitSnapshot()
+                }
+            } finally {
+                closeQuietly(vs)
+                if (videoSocket === vs) videoSocket = null
+            }
+        }
+    }
+
+    private fun stopVideoReceivingOnly(notice: String?) {
+        activeVideoStreamId = 0
+        videoReceiveJob?.cancel()
+        videoReceiveJob = null
+        closeQuietly(videoSocket)
+        videoSocket = null
+        videoDecoder.stopSession()
+        videoState = VideoSessionState.IDLE
+        videoConfig = null
+        videoStats = HeadunitVideoStats()
+        videoNotice = notice
+        emitSnapshot()
+    }
+
     private suspend fun runConnectAndReadLoop(
         gen: Long,
         host: String,
@@ -918,6 +1103,58 @@ class HeadunitCommClient(
                     "收到手机端汇总吞吐结果: 接收=${String.format("%.2f", res.actualReceiveMbps)}Mbps, 峰值=${String.format("%.2f", res.peakMbps)}Mbps, CRC错误=${res.crcErrors}"
                 )
                 emitSnapshot()
+            }
+            ControlMessageType.VIDEO_START -> {
+                val streamId = msg.data.optInt("streamId", 1)
+                val vPort = msg.data.optInt("dataPort", targetDataPort)
+                AppLog.info("Video", "收到手机端 VIDEO_START: streamId=$streamId, dataPort=$vPort")
+                sendControlMessage(
+                    sock,
+                    ControlMessage(
+                        type = ControlMessageType.VIDEO_START_ACK,
+                        messageId = msg.messageId,
+                        sessionId = sessionId ?: "",
+                        data = JSONObject().apply {
+                            put("streamId", streamId)
+                            put("accepted", true)
+                        }
+                    )
+                )
+                startVideoReceiving(streamId, vPort)
+            }
+            ControlMessageType.VIDEO_CONFIG -> {
+                val cfg = VideoStreamConfig.fromJson(msg.data)
+                videoConfig = cfg
+                videoDecoder.updateConfig(cfg)
+                if (videoState == VideoSessionState.STARTING) {
+                    videoState = VideoSessionState.STREAMING
+                }
+                AppLog.info("Video", "收到视频流配置: ${cfg.width}x${cfg.height}@${cfg.fps}fps (${cfg.encoderName.ifBlank { cfg.codecMime }})")
+                emitSnapshot()
+            }
+            ControlMessageType.VIDEO_PAUSE -> {
+                val reason = msg.data.optString("reason", "手机端暂停采集")
+                videoState = VideoSessionState.PAUSED
+                videoNotice = reason
+                AppLog.info("Video", "视频采集暂停: $reason")
+                emitSnapshot()
+            }
+            ControlMessageType.VIDEO_RESUME -> {
+                videoState = VideoSessionState.STREAMING
+                videoNotice = null
+                AppLog.info("Video", "视频采集恢复")
+                requestKeyFrame("手机端亮屏恢复")
+                emitSnapshot()
+            }
+            ControlMessageType.VIDEO_STOP -> {
+                val reason = msg.data.optString("reason", "手机端已停止投屏")
+                AppLog.info("Video", "收到手机端 VIDEO_STOP: $reason")
+                stopVideoReceivingOnly(reason)
+            }
+            ControlMessageType.VIDEO_ERROR -> {
+                val reason = msg.data.optString("reason", "手机端编码异常")
+                AppLog.warn("Video", "收到手机端 VIDEO_ERROR: $reason")
+                stopVideoReceivingOnly("手机端视频异常: $reason")
             }
             ControlMessageType.DISCONNECT -> {
                 AppLog.info("Client", "手机端通知断开: ${msg.data.optString("reason", "")}")
@@ -1318,6 +1555,7 @@ class HeadunitCommClient(
     }
 
     private fun closeSocketsOnly() {
+        stopVideoReceivingOnly(null)
         closeQuietly(dataSocket)
         closeQuietly(controlSocket)
         dataSocket = null
@@ -1369,6 +1607,10 @@ class HeadunitCommClient(
                 lastSpeedTestResult = lastSpeedTestResult,
                 speedTestRunning = speedTestRunning,
                 rttTestRunning = rttTestRunning,
+                videoState = videoState,
+                videoConfig = videoConfig,
+                videoStats = videoStats,
+                videoNotice = videoNotice,
                 lastError = lastError
             )
         )

@@ -25,6 +25,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import com.arrizolink.protocol.ConnectionState
 import com.arrizolink.protocol.ProtocolConfig
+import com.arrizolink.protocol.VideoSessionState
 import com.arrizolink.protocol.WifiBandUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -76,16 +77,28 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var rootContainer: View
     private lateinit var panelHome: View
+    private lateinit var panelCast: View
     private lateinit var panelPerfTest: View
     private lateinit var panelDiagnostics: View
     private lateinit var panelLogs: View
     private lateinit var panelSettings: View
 
     private lateinit var btnNavHome: Button
+    private lateinit var btnNavCast: Button
     private lateinit var btnNavPerf: Button
     private lateinit var btnNavDiagnostics: Button
     private lateinit var btnNavLogs: Button
     private lateinit var btnNavSettings: Button
+
+    private lateinit var castVideoContainer: View
+    private lateinit var castSurfaceView: SurfaceView
+    private lateinit var tvCastHeaderStatus: TextView
+    private lateinit var tvCastEmptyHint: TextView
+    private lateinit var tvCastOverlayStats: TextView
+    private lateinit var btnToggleCastStats: Button
+    private var showCastStatsOverlay = true
+    private var lastVideoWidth = 0
+    private var lastVideoHeight = 0
 
     private lateinit var tvWindowBadge: TextView
     private lateinit var tvHeadunitConnectionStatus: TextView
@@ -163,10 +176,24 @@ class MainActivity : AppCompatActivity() {
                 latestClientSnapshot = snapshot
                 renderClientState(snapshot)
             }
+        }.apply {
+            onVideoSizeChanged = { w, h ->
+                runOnUiThread {
+                    lastVideoWidth = w
+                    lastVideoHeight = h
+                    applyCastAspectRatio()
+                }
+            }
+            onVideoAutoOpenRequested = {
+                runOnUiThread {
+                    switchTab(1)
+                }
+            }
         }
 
         bindViews()
         setupNavigation()
+        setupCastSurface()
         setupSurfaceAndTouchProbe()
         setupActions()
         loadSettings()
@@ -177,7 +204,7 @@ class MainActivity : AppCompatActivity() {
                 scrollLogs.post { scrollLogs.fullScroll(View.FOCUS_DOWN) }
             }
         }
-        AppLog.info("App", "ArrizoLink 车机端启动 (${BuildConfig.VERSION_NAME}, P02.1)")
+        AppLog.info("App", "ArrizoLink 车机端启动 (${BuildConfig.VERSION_NAME}, P03)")
         recordLifecycleEvent("Activity.onCreate")
 
         renderClientState(latestClientSnapshot)
@@ -297,16 +324,25 @@ class MainActivity : AppCompatActivity() {
     private fun bindViews() {
         rootContainer = findViewById(R.id.rootContainer)
         panelHome = findViewById(R.id.panelHome)
+        panelCast = findViewById(R.id.panelCast)
         panelPerfTest = findViewById(R.id.panelPerfTest)
         panelDiagnostics = findViewById(R.id.panelDiagnostics)
         panelLogs = findViewById(R.id.panelLogs)
         panelSettings = findViewById(R.id.panelSettings)
 
         btnNavHome = findViewById(R.id.btnNavHome)
+        btnNavCast = findViewById(R.id.btnNavCast)
         btnNavPerf = findViewById(R.id.btnNavPerf)
         btnNavDiagnostics = findViewById(R.id.btnNavDiagnostics)
         btnNavLogs = findViewById(R.id.btnNavLogs)
         btnNavSettings = findViewById(R.id.btnNavSettings)
+
+        castVideoContainer = findViewById(R.id.castVideoContainer)
+        castSurfaceView = findViewById(R.id.castSurfaceView)
+        tvCastHeaderStatus = findViewById(R.id.tvCastHeaderStatus)
+        tvCastEmptyHint = findViewById(R.id.tvCastEmptyHint)
+        tvCastOverlayStats = findViewById(R.id.tvCastOverlayStats)
+        btnToggleCastStats = findViewById(R.id.btnToggleCastStats)
 
         tvWindowBadge = findViewById(R.id.tvWindowBadge)
         tvHeadunitConnectionStatus = findViewById(R.id.tvHeadunitConnectionStatus)
@@ -338,10 +374,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupNavigation() {
         btnNavHome.setOnClickListener { switchTab(0) }
-        btnNavPerf.setOnClickListener { switchTab(1) }
-        btnNavDiagnostics.setOnClickListener { switchTab(2) }
-        btnNavLogs.setOnClickListener { switchTab(3) }
-        btnNavSettings.setOnClickListener { switchTab(4) }
+        btnNavCast.setOnClickListener { switchTab(1) }
+        btnNavPerf.setOnClickListener { switchTab(2) }
+        btnNavDiagnostics.setOnClickListener { switchTab(3) }
+        btnNavLogs.setOnClickListener { switchTab(4) }
+        btnNavSettings.setOnClickListener { switchTab(5) }
 
         findViewById<Button>(R.id.btnReturnHome).setOnClickListener {
             returnToOemLauncher()
@@ -350,12 +387,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun switchTab(index: Int) {
         panelHome.visibility = if (index == 0) View.VISIBLE else View.GONE
-        panelPerfTest.visibility = if (index == 1) View.VISIBLE else View.GONE
-        panelDiagnostics.visibility = if (index == 2) View.VISIBLE else View.GONE
-        panelLogs.visibility = if (index == 3) View.VISIBLE else View.GONE
-        panelSettings.visibility = if (index == 4) View.VISIBLE else View.GONE
+        panelCast.visibility = if (index == 1) View.VISIBLE else View.GONE
+        panelPerfTest.visibility = if (index == 2) View.VISIBLE else View.GONE
+        panelDiagnostics.visibility = if (index == 3) View.VISIBLE else View.GONE
+        panelLogs.visibility = if (index == 4) View.VISIBLE else View.GONE
+        panelSettings.visibility = if (index == 5) View.VISIBLE else View.GONE
 
-        val buttons = listOf(btnNavHome, btnNavPerf, btnNavDiagnostics, btnNavLogs, btnNavSettings)
+        val buttons = listOf(btnNavHome, btnNavCast, btnNavPerf, btnNavDiagnostics, btnNavLogs, btnNavSettings)
         val primaryText = ContextCompat.getColor(this, R.color.text_primary)
         val onAccent = ContextCompat.getColor(this, R.color.on_accent)
         buttons.forEachIndexed { idx, btn ->
@@ -366,6 +404,61 @@ class MainActivity : AppCompatActivity() {
                 btn.setBackgroundResource(R.drawable.bg_button_secondary)
                 btn.setTextColor(primaryText)
             }
+        }
+        if (index == 1) {
+            castVideoContainer.post { applyCastAspectRatio() }
+        }
+    }
+
+    private fun setupCastSurface() {
+        castVideoContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            applyCastAspectRatio()
+        }
+        castSurfaceView.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                recordLifecycleEvent("CastSurface.created(${castSurfaceView.width}x${castSurfaceView.height})")
+                commClient.attachVideoSurface(holder.surface)
+            }
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                recordLifecycleEvent("CastSurface.changed(${width}x${height})")
+                commClient.attachVideoSurface(holder.surface)
+            }
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                recordLifecycleEvent("CastSurface.destroyed")
+                // 仅分离视频渲染 Surface，绝不销毁底层通信会话
+                commClient.detachVideoSurface()
+            }
+        })
+    }
+
+    /**
+     * 按视频实际宽高比在 1533x720 可用容器内居中缩放 SurfaceView，不拉伸、不裁切重要画面。
+     */
+    private fun applyCastAspectRatio() {
+        val cw = castVideoContainer.width
+        val ch = castVideoContainer.height
+        val vw = lastVideoWidth
+        val vh = lastVideoHeight
+        if (cw <= 0 || ch <= 0 || vw <= 0 || vh <= 0) return
+
+        val containerRatio = cw.toDouble() / ch.toDouble()
+        val videoRatio = vw.toDouble() / vh.toDouble()
+        val targetW: Int
+        val targetH: Int
+        if (videoRatio > containerRatio) {
+            targetW = cw
+            targetH = (cw / videoRatio).toInt().coerceIn(1, ch)
+        } else {
+            targetH = ch
+            targetW = (ch * videoRatio).toInt().coerceIn(1, cw)
+        }
+        val lp = castSurfaceView.layoutParams
+        if (lp.width != targetW || lp.height != targetH) {
+            lp.width = targetW
+            lp.height = targetH
+            castSurfaceView.layoutParams = lp
         }
     }
 
@@ -461,7 +554,20 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnDisconnect).setOnClickListener {
             commClient.disconnect(manual = true)
         }
-        findViewById<Button>(R.id.btnGoPerfFromHome).setOnClickListener { switchTab(1) }
+        findViewById<Button>(R.id.btnGoPerfFromHome).setOnClickListener { switchTab(2) }
+        btnToggleCastStats.setOnClickListener {
+            showCastStatsOverlay = !showCastStatsOverlay
+            tvCastOverlayStats.visibility = if (showCastStatsOverlay) View.VISIBLE else View.GONE
+            btnToggleCastStats.text = if (showCastStatsOverlay) "隐藏诊断" else "显示诊断"
+        }
+        findViewById<Button>(R.id.btnRequestKeyFrame).setOnClickListener {
+            commClient.requestKeyFrame("用户手动刷新关键帧")
+            Toast.makeText(this, "已向手机请求 IDR 关键帧", Toast.LENGTH_SHORT).show()
+        }
+        findViewById<Button>(R.id.btnExitCast).setOnClickListener {
+            commClient.requestVideoStop("车机端点击退出投屏")
+            switchTab(0)
+        }
         findViewById<Button>(R.id.btnClearTrustedMobiles).setOnClickListener {
             commClient.disconnect(manual = true)
             securityStore.clearAll()
@@ -654,6 +760,55 @@ class MainActivity : AppCompatActivity() {
         // 仅在通信测试页可见或测试结束时更新长报告文本，减少 3 秒心跳导致的无意义 UI 刷新
         if (panelPerfTest.visibility == View.VISIBLE || s.lastSpeedTestResult != null) {
             tvHuPerfReport.text = buildPerfReportText()
+        }
+        renderCastUi(s)
+    }
+
+    private fun renderCastUi(s: ClientSnapshot) {
+        val vs = s.videoStats
+        val cfg = s.videoConfig
+        val statusText = when {
+            s.state != ConnectionState.CONNECTED -> "未连接手机（当前：${s.state.displayName}）"
+            s.videoState == VideoSessionState.STREAMING ->
+                "正在投屏 · ${vs.videoWidth}x${vs.videoHeight}@${cfg?.fps ?: 0}fps | RTT ${String.format(Locale.US, "%.1f", s.lastRttMs)}ms"
+            s.videoState == VideoSessionState.STARTING -> "正在建立视频流与硬件解码器..."
+            s.videoState == VideoSessionState.PAUSED -> "手机采集暂停：${s.videoNotice ?: "手机可能已息屏或锁屏"}"
+            s.videoState == VideoSessionState.ERROR -> "投屏异常：${s.videoNotice ?: "请检查网络或降低画质"}"
+            else -> "等待手机端发起投屏${s.videoNotice?.let { "（$it）" } ?: ""}"
+        }
+        tvCastHeaderStatus.text = statusText
+
+        val hasLiveVideo = s.videoState == VideoSessionState.STREAMING && vs.totalRenderedFrames > 0L
+        tvCastEmptyHint.visibility = if (hasLiveVideo) View.GONE else View.VISIBLE
+        if (!hasLiveVideo) {
+            tvCastEmptyHint.text = when {
+                s.state != ConnectionState.CONNECTED -> "尚未连接手机\n请先在「连接首页」完成手机连接"
+                s.videoState == VideoSessionState.PAUSED -> "手机已息屏或暂停采集\n解锁亮屏后画面将自动恢复"
+                s.videoState == VideoSessionState.ERROR -> "投屏中断或解码异常\n${s.videoNotice ?: ""}"
+                s.videoState == VideoSessionState.STARTING -> "正在接收 SPS/PPS 与首帧关键帧..."
+                else -> "等待手机端画面...\n请在已连接的手机上点击「开始投屏」"
+            }
+        }
+
+        if (showCastStatsOverlay) {
+            val mem = latestMemorySample
+            val heapStr = mem?.let { String.format(Locale.US, "%.0f/%.0fMB", it.javaHeapUsedMb, it.javaHeapMaxMb) } ?: "-"
+            val pssStr = mem?.pssMb?.let { String.format(Locale.US, "%.0fMB", it) } ?: "未知"
+            tvCastOverlayStats.text = buildString {
+                appendLine("解码器: ${vs.decoderName.ifBlank { "-" }} | 画面: ${vs.videoWidth}x${vs.videoHeight}")
+                appendLine(
+                    "收/解/渲: ${String.format(Locale.US, "%.1f", vs.receiveFps)} / ${
+                        String.format(Locale.US, "%.1f", vs.decodeFps)
+                    } / ${String.format(Locale.US, "%.1f", vs.renderFps)} FPS | 码率: ${
+                        String.format(Locale.US, "%.2f", vs.receiveBitrateMbps)
+                    } Mbps"
+                )
+                append(
+                    "解码耗时: ${String.format(Locale.US, "%.1f", vs.avgDecodeMs)}ms | 网络RTT(非端到端): ${
+                        String.format(Locale.US, "%.1f", s.lastRttMs)
+                    }ms | 队列:${vs.queueDepth} 丢帧:${vs.droppedFrames} 异常:${vs.decodeErrors} | Heap:$heapStr PSS:$pssStr"
+                )
+            }
         }
     }
 

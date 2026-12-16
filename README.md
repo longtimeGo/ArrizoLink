@@ -16,12 +16,12 @@ ArrizoLink 是一套独立开发的 Android 手机与车载 Android 车机无线
 
 ## 当前进度
 
-- **当前阶段**：P02（无线连接与双端通信）本地代码开发、编译、14/14 单元测试与 Lint 已完成，等待手机与车机实机通信与性能验证。
-- **工程模块**：`protocol`（共享协议与安全）、`mobile`（手机端 TLS 服务端 + 前台服务）、`headunit`（车机端 TLS 客户端 + 设备发现 + 网络测速）。
-- **构建产物**：
+- **当前阶段**：P03（H.264 实时无线投屏，`0.3.0-p03`）本地代码开发、编译、23/23 单元测试、Lint 与 APK 签名完整性校验已通过，等待手机与车机实机投屏验证。
+- **工程模块**：`protocol`（共享协议、TLS 校验、H.264 Annex-B 与有界帧队列）、`mobile`（手机端 TLS 服务端 + `MediaProjection` 前台服务 + H.264 硬件编码器）、`headunit`（车机端 TLS 客户端 + `OMX.vpu.video_decoder.avc` 硬解直出 `SurfaceView` + 1533×720 实时投屏页）。
+- **构建产物（`versionCode = 3`, `versionName = 0.3.0-p03`）**：
   - 手机端 Debug APK：`mobile/build/outputs/apk/debug/mobile-debug.apk`
   - 车机端 Debug APK：`headunit/build/outputs/apk/debug/headunit-debug.apk`
-- **新增 P02 文档**：[P02_NETWORK_DESIGN.md](docs/P02_NETWORK_DESIGN.md)、[COMMUNICATION_PROTOCOL.md](docs/COMMUNICATION_PROTOCOL.md)、[P02_TEST_GUIDE.md](docs/P02_TEST_GUIDE.md)。
+- **协议与文档**：[COMMUNICATION_PROTOCOL.md](docs/COMMUNICATION_PROTOCOL.md)、[P02_NETWORK_DESIGN.md](docs/P02_NETWORK_DESIGN.md)、[TEST_RECORDS.md](docs/TEST_RECORDS.md)、[KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)。
 - **工具链组合（已验证可编译）**：Gradle `9.9.0` + AGP `9.5.3`（内置 Kotlin）+ JDK `21.0.12` + `compileSdk = 36` + `minSdk = 29` + `targetSdk = 36`。
 
 ---

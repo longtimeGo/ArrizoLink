@@ -142,3 +142,36 @@
   - [ ] 手机向车机持续 4 / 6 / 10 Mbps 吞吐测试
   - [ ] 新版应用启动耗时、主线程跳帧（Davey）对比及 `memtrack` 刷屏消除确认
   - [ ] 长时间运行下 Java Heap / PSS 内存采样与日志容量趋势检查
+
+
+---
+
+## 五、P03 阶段本地构建、单元测试与 APK 校验记录（2026-12-16）
+
+### 5.1 本机已验证项目
+- **版本标识**：双端均已更新为 `versionCode = 3`、`versionName = "0.3.0-p03"`，`compileSdk = 36`、`minSdk = 29`、`targetSdk = 36`。
+- **全量构建与 Lint**：`.\gradlew.bat :protocol:test :mobile:assembleDebug :headunit:assembleDebug :mobile:testDebugUnitTest :headunit:testDebugUnitTest :mobile:lintDebug :headunit:lintDebug --console=plain` **通过（0 错误）**。
+- **JVM 单元测试（23/23 通过，0 失败）**：
+  - `ProtocolAndSecurityTest`：6/6 通过
+  - `SocketLifecycleAndMetricsTest`：4/4 通过
+  - `TlsIntegrationTest`：4/4 通过
+  - `VideoProtocolTest`：7/7 通过（覆盖视频二进制帧编解码与 `streamId`、2 MiB 载荷上限校验、TCP 分片读取、宽高比+16 像素对齐计算、SPS/PPS 拆分、有界队列拥塞丢帧与 IDR 恢复、视频控制消息序列化）
+  - `WifiBandUtilsTest`：2/2 通过
+- **APK 完整性与签名校验（`apksigner` + `aapt2`）**：
+  - 手机端：`f:\Gemini\arrizo\mobile\build\outputs\apk\debug\mobile-debug.apk`（9,406,472 字节，包名 `com.arrizolink.mobile`，无 C/C++ native 库全 ABI 兼容）
+  - 车机端：`f:\Gemini\arrizo\headunit\build\outputs\apk\debug\headunit-debug.apk`（9,447,437 字节，包名 `com.arrizolink.headunit`，无 C/C++ native 库全 ABI 兼容）
+  - 双端均沿用默认 Android Debug 签名（SHA-256: `5854ed3ab45f11692864eaa9a0d1e164ae7b2ada685022950b5da1f5dcdc8d44`），支持 `adb install -r` 覆盖安装，保留已有配对信任记录。
+
+### 5.2 P03 待人工实机验收清单（尚未实机执行，严禁标记通过）
+> 所有车辆相关测试请在安全驻车或受控环境下执行。
+- [ ] 360p（20FPS/1Mbps）、480p（30FPS/2Mbps）、720p（30FPS/3.5Mbps 默认）、1080p（30FPS/6Mbps 实验）逐档实机投屏验证
+- [ ] 手机桌面投屏清晰度与流畅度检查（验证 1533×720 居中缩放，无拉伸、无裁切）
+- [ ] 高德地图导航界面投屏实测（横屏与竖屏）
+- [ ] 手机横竖屏旋转切换时编码器重建、车机自适应缩放与画面恢复
+- [ ] 连续投屏稳定性测试：10 分钟 / 30 分钟 / 60 分钟（记录解码 FPS、码率、丢帧、解码异常、Java Heap / PSS 变化）
+- [ ] 手机锁屏/息屏后车机显示暂停提示，亮屏解锁后自动恢复关键帧画面
+- [ ] 手机端主动停止投屏、系统撤销 MediaProjection 授权后资源完整释放
+- [ ] 车机端点击「退出投屏」后返回首页且不中断控制通道，再次发起投屏可正常恢复
+- [ ] 投屏期间挂 R 档触发原厂倒车影像接管，切回 P 档后 Surface 重建并自动请求关键帧恢复画面
+- [ ] 网络断开与恢复后的控制通道重连及重新投屏验证
+- [ ] 连续「开始投屏 -> 停止投屏」10 次，无崩溃、无 ANR、无编码器/解码器泄漏

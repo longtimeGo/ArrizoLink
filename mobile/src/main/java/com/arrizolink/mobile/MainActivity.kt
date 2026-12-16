@@ -1,8 +1,10 @@
 package com.arrizolink.mobile
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -22,6 +24,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.arrizolink.protocol.ConnectionState
 import com.arrizolink.protocol.ProtocolConfig
+import com.arrizolink.protocol.VideoPreset
+import com.arrizolink.protocol.VideoSessionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -64,6 +68,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvTrustedDevices: TextView
     private lateinit var tvSessionMetrics: TextView
     private lateinit var tvPerfTestSummary: TextView
+    private lateinit var tvCastStatus: TextView
+    private lateinit var tvCastMetrics: TextView
+    private lateinit var rgCastPreset: RadioGroup
+    private lateinit var btnStartCast: Button
+    private lateinit var btnStopCast: Button
 
     private lateinit var tvDiagnosticsReport: TextView
     private lateinit var tvExportHint: TextView
@@ -74,6 +83,20 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etDataPort: EditText
     private lateinit var etDiscoveryPort: EditText
     private lateinit var rgVideoPreset: RadioGroup
+
+    private val requestMediaProjection = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            val preset = selectedCastPreset()
+            AppLog.info("Cast", "用户已授予 MediaProjection 权限，启动前台投屏服务 (画质=${preset.label})")
+            ScreenCaptureService.startCast(this, result.resultCode, data, preset)
+        } else {
+            AppLog.warn("Cast", "用户取消了 MediaProjection 屏幕采集授权")
+            Toast.makeText(this, "已取消屏幕采集授权", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     private val requestNotifPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -147,9 +170,15 @@ class MainActivity : AppCompatActivity() {
                 renderServerState(snapshot)
             }
         }
+        ScreenCaptureService.videoStateListener = { state, stats, msg ->
+            runOnUiThread {
+                renderCastState(state, stats, msg)
+            }
+        }
 
-        AppLog.info("App", "ArrizoLink 手机端启动 (${BuildConfig.VERSION_NAME}, P02)")
+        AppLog.info("App", "ArrizoLink 手机端启动 (${BuildConfig.VERSION_NAME}, P03)")
         renderServerState(MobileLinkService.latestSnapshot)
+        renderCastState(ScreenCaptureService.currentVideoState, ScreenCaptureService.latestVideoStats, null)
         refreshNetworkInfo()
 
         rootContainer.post { runDiagnostics() }
@@ -158,6 +187,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         AppLog.setListener(null)
         MobileLinkService.stateListener = null
+        ScreenCaptureService.videoStateListener = null
         uiScope.cancel()
         super.onDestroy()
     }
@@ -184,6 +214,11 @@ class MainActivity : AppCompatActivity() {
         tvTrustedDevices = findViewById(R.id.tvTrustedDevices)
         tvSessionMetrics = findViewById(R.id.tvSessionMetrics)
         tvPerfTestSummary = findViewById(R.id.tvPerfTestSummary)
+        tvCastStatus = findViewById(R.id.tvCastStatus)
+        tvCastMetrics = findViewById(R.id.tvCastMetrics)
+        rgCastPreset = findViewById(R.id.rgCastPreset)
+        btnStartCast = findViewById(R.id.btnStartCast)
+        btnStopCast = findViewById(R.id.btnStopCast)
 
         tvDiagnosticsReport = findViewById(R.id.tvDiagnosticsReport)
         tvExportHint = findViewById(R.id.tvExportHint)
@@ -290,7 +325,20 @@ class MainActivity : AppCompatActivity() {
             }
         }
         findViewById<Button>(R.id.btnStopServer).setOnClickListener {
+            ScreenCaptureService.stopCast(this)
             MobileLinkService.stopService(this)
+        }
+        btnStartCast.setOnClickListener {
+            val server = MobileLinkService.activeServerInstance
+            if (server == null || !server.isClientConnected()) {
+                Toast.makeText(this, "请先启动连接服务并等待车机连接成功", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val pm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            requestMediaProjection.launch(pm.createScreenCaptureIntent())
+        }
+        btnStopCast.setOnClickListener {
+            ScreenCaptureService.stopCast(this)
         }
         findViewById<Button>(R.id.btnRefreshNet).setOnClickListener {
             refreshNetworkInfo()
@@ -443,6 +491,41 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnClearLogs).setOnClickListener { AppLog.clear() }
         findViewById<Button>(R.id.btnSaveSettings).setOnClickListener { saveSettings() }
+    }
+
+    private fun selectedCastPreset(): VideoPreset = when (rgCastPreset.checkedRadioButtonId) {
+        R.id.rbCast360p -> VideoPreset.P360
+        R.id.rbCast480p -> VideoPreset.P480
+        R.id.rbCast1080p -> VideoPreset.P1080
+        else -> VideoPreset.P720
+    }
+
+    private fun renderCastState(state: VideoSessionState, stats: MobileVideoStats, notice: String?) {
+        val casting = state == VideoSessionState.STARTING ||
+            state == VideoSessionState.STREAMING ||
+            state == VideoSessionState.PAUSED
+        btnStartCast.isEnabled = !casting
+        btnStopCast.isEnabled = casting
+        tvCastStatus.text = buildString {
+            append("投屏状态：${state.displayName}")
+            if (stats.streamingDurationSec > 0) {
+                append(" | 已持续 ${stats.streamingDurationSec}s")
+            }
+            if (!notice.isNullOrBlank()) {
+                append("\n提示：$notice")
+            }
+        }
+        tvCastMetrics.text = buildString {
+            appendLine("编码器：${stats.encoderName.ifBlank { "-" }} | 实际分辨率：${stats.width}x${stats.height}")
+            appendLine(
+                "实际帧率：${String.format(Locale.US, "%.1f", stats.actualFps)} FPS | 发送码率：${
+                    String.format(Locale.US, "%.2f", stats.actualSendBitrateMbps)
+                } Mbps | 编码耗时：${String.format(Locale.US, "%.1f", stats.avgEncodeMs)} ms"
+            )
+            append(
+                "已编码帧：${stats.encodedFrames} | 关键帧：${stats.keyFrameCount} | 队列：${stats.sendQueueDepth} | 丢弃：${stats.droppedFrames}"
+            )
+        }
     }
 
     private fun startLinkServiceNow() {

@@ -37,7 +37,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="P02 无线连接与局域网通信"
+                android:text="P03 H.264 实时无线投屏与通信"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -49,7 +49,7 @@
             android:background="@drawable/bg_button_secondary"
             android:paddingHorizontal="10dp"
             android:paddingVertical="4dp"
-            android:text="P02"
+            android:text="P03"
             android:textColor="@color/accent_teal"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -230,6 +230,114 @@
                     </LinearLayout>
                 </LinearLayout>
 
+                <!-- P03 实时无线投屏控制卡片 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_card"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="H.264 实时无线投屏"
+                        android:textColor="@color/text_primary"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvCastStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:lineSpacingExtra="3dp"
+                        android:text="投屏状态：未投屏（请先启动服务并连接车机）"
+                        android:textColor="@color/accent_teal"
+                        android:textSize="13sp" />
+
+                    <RadioGroup
+                        android:id="@+id/rgCastPreset"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="vertical">
+
+                        <RadioButton
+                            android:id="@+id/rbCast360p"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="360p · 20FPS · 1Mbps（流畅低带宽）"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp" />
+
+                        <RadioButton
+                            android:id="@+id/rbCast480p"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="480p · 30FPS · 2Mbps（均衡）"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp" />
+
+                        <RadioButton
+                            android:id="@+id/rbCast720p"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checked="true"
+                            android:text="720p · 30FPS · 3.5Mbps（默认推荐）"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp" />
+
+                        <RadioButton
+                            android:id="@+id/rbCast1080p"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="1080p · 30FPS · 6Mbps（实验档位）"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp" />
+                    </RadioGroup>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnStartCast"
+                            android:layout_width="0dp"
+                            android:layout_height="44dp"
+                            android:layout_marginEnd="8dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_button_primary"
+                            android:text="开始投屏"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp" />
+
+                        <Button
+                            android:id="@+id/btnStopCast"
+                            android:layout_width="0dp"
+                            android:layout_height="44dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_button_secondary"
+                            android:text="停止投屏"
+                            android:textColor="@color/accent_amber"
+                            android:textSize="14sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvCastMetrics"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:fontFamily="monospace"
+                        android:lineSpacingExtra="3dp"
+                        android:text="编码器：- | 分辨率：- | 帧率：0 FPS | 码率：0.00 Mbps"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
                 <!-- 首次配对码与设备管理卡片 -->
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -339,7 +447,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
                         android:lineSpacingExtra="3dp"
-                        android:text="投屏说明：P02 仅完成无线连接、安全配对与网络性能测试；屏幕采集与 H.264 投屏将在 P03 阶段实现。"
+                        android:text="阶段说明：P03 已支持 MediaProjection + H.264 硬件编码无线投屏；车机触摸反控与音频传输将在 P04 实现。"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 

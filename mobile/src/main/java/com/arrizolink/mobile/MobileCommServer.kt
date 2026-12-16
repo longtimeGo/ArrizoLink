@@ -3,6 +3,7 @@ package com.arrizolink.mobile
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
+import com.arrizolink.protocol.BoundedVideoFrameQueue
 import com.arrizolink.protocol.ConnStage
 import com.arrizolink.protocol.ConnectionState
 import com.arrizolink.protocol.ControlFrameCodec
@@ -21,6 +22,8 @@ import com.arrizolink.protocol.RttSummary
 import com.arrizolink.protocol.ThroughputCalculator
 import com.arrizolink.protocol.ThroughputResult
 import com.arrizolink.protocol.TlsDiagnostics
+import com.arrizolink.protocol.VideoFramePacket
+import com.arrizolink.protocol.VideoStreamConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +43,7 @@ import java.net.SocketException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
@@ -144,6 +148,21 @@ class MobileCommServer(
 
     @Volatile
     private var activeDataSocket: SSLSocket? = null
+    @Volatile
+    private var activeVideoSocket: SSLSocket? = null
+    @Volatile
+    private var videoSenderJob: Job? = null
+    private val videoStreamIdGen = AtomicInteger(0)
+    private val videoStreamingActive = AtomicBoolean(false)
+    private val videoQueue = BoundedVideoFrameQueue()
+    @Volatile
+    private var activeVideoStreamId: Int = 0
+    @Volatile
+    private var activeVideoConfig: VideoStreamConfig? = null
+    @Volatile
+    var onKeyFrameRequested: (() -> Unit)? = null
+    @Volatile
+    var onRemoteVideoStopRequested: ((String) -> Unit)? = null
     @Volatile
     private var speedTestJob: Job? = null
     @Volatile
@@ -416,6 +435,121 @@ class MobileCommServer(
                     sendControlMessage(sock, ControlMessage(type = ControlMessageType.SPEED_TEST_STOP, sessionId = sid))
                 } catch (_: Exception) {
                 }
+            }
+        }
+    }
+
+    // ==================== P03 实时视频投屏会话与发送队列 ====================
+
+    fun isClientConnected(): Boolean =
+        currentState == ConnectionState.CONNECTED && activeControlSocket != null && activeSessionId != null
+
+    fun beginVideoSession(): Int {
+        // 停止可能正在进行的吞吐测试，避免与视频数据流争抢 18687 带宽
+        if (speedTestJob?.isActive == true) {
+            stopSpeedTest()
+        }
+        val nextId = (videoStreamIdGen.incrementAndGet() and 0x7FFF).let { if (it == 0) 1 else it }
+        activeVideoStreamId = nextId
+        activeVideoConfig = null
+        videoQueue.clear()
+        videoStreamingActive.set(true)
+
+        sendControlAsync(
+            ControlMessageType.VIDEO_START,
+            JSONObject().apply {
+                put("streamId", nextId)
+                put("dataPort", dataPort)
+                put("codec", "video/avc")
+                put("format", "annexb")
+            }
+        )
+        AppLog.info("Video", "已发起视频投屏会话 VIDEO_START: streamId=$nextId, dataPort=$dataPort")
+        return nextId
+    }
+
+    fun endVideoSession() {
+        videoStreamingActive.set(false)
+        activeVideoStreamId = 0
+        activeVideoConfig = null
+        videoSenderJob?.cancel()
+        videoSenderJob = null
+        closeQuietly(activeVideoSocket)
+        activeVideoSocket = null
+        videoQueue.clear()
+    }
+
+    fun notifyVideoConfig(cfg: VideoStreamConfig) {
+        activeVideoConfig = cfg
+        sendControlAsync(ControlMessageType.VIDEO_CONFIG, cfg.toJson())
+        AppLog.info(
+            "Video",
+            "已通知车机视频配置 VIDEO_CONFIG: streamId=${cfg.streamId}, ${cfg.width}x${cfg.height}@${cfg.fps}fps, ${cfg.bitrateBps / 1000}kbps"
+        )
+    }
+
+    fun notifyVideoPaused(reason: String) {
+        sendControlAsync(
+            ControlMessageType.VIDEO_PAUSE,
+            JSONObject().apply {
+                put("streamId", activeVideoStreamId)
+                put("reason", reason)
+            }
+        )
+    }
+
+    fun notifyVideoResumed() {
+        sendControlAsync(
+            ControlMessageType.VIDEO_RESUME,
+            JSONObject().apply {
+                put("streamId", activeVideoStreamId)
+            }
+        )
+    }
+
+    fun notifyVideoStopped(reason: String) {
+        val sid = activeVideoStreamId
+        sendControlAsync(
+            ControlMessageType.VIDEO_STOP,
+            JSONObject().apply {
+                put("streamId", sid)
+                put("reason", reason)
+            }
+        )
+    }
+
+    fun notifyVideoError(err: String) {
+        val sid = activeVideoStreamId
+        sendControlAsync(
+            ControlMessageType.VIDEO_ERROR,
+            JSONObject().apply {
+                put("streamId", sid)
+                put("reason", err)
+            }
+        )
+    }
+
+    fun enqueueVideoFrame(packet: VideoFramePacket) {
+        if (!videoStreamingActive.get() || packet.streamId != activeVideoStreamId) return
+        val droppedDueToCongestion = videoQueue.offer(packet)
+        if (droppedDueToCongestion) {
+            // 队列拥塞丢弃旧帧后，主动请求编码器尽快生成 IDR 关键帧，防止车机持续花屏
+            onKeyFrameRequested?.invoke()
+        }
+    }
+
+    fun videoQueueDepth(): Int = videoQueue.size()
+
+    fun videoDroppedFrames(): Long = videoQueue.totalDropped()
+
+    private fun sendControlAsync(type: ControlMessageType, data: JSONObject) {
+        val sock = activeControlSocket ?: return
+        val sid = activeSessionId ?: return
+        scope?.launch {
+            try {
+                sendControlMessage(sock, ControlMessage(type = type, sessionId = sid, data = data))
+            } catch (e: Exception) {
+                AppLog.warn("Video", "发送视频控制消息 $type 失败: ${e.message}")
             }
         }
     }
@@ -710,6 +844,35 @@ class MobileCommServer(
                         emitSnapshot()
                     }
 
+                    ControlMessageType.VIDEO_START_ACK -> {
+                        if (!requireAuthenticated(socket, msg, authenticatedSessionId)) break
+                        val accepted = msg.data.optBoolean("accepted", true)
+                        val reason = msg.data.optString("reason", "")
+                        AppLog.info("Video", "收到车机 VIDEO_START_ACK: accepted=$accepted ${if (reason.isNotBlank()) "($reason)" else ""}")
+                        if (!accepted) {
+                            onRemoteVideoStopRequested?.invoke(reason.ifBlank { "车机拒绝投屏请求" })
+                        }
+                    }
+
+                    ControlMessageType.VIDEO_KEYFRAME_REQUEST -> {
+                        if (!requireAuthenticated(socket, msg, authenticatedSessionId)) break
+                        val reason = msg.data.optString("reason", "车机请求关键帧")
+                        AppLog.info("Video", "收到车机关键帧请求: $reason")
+                        onKeyFrameRequested?.invoke()
+                    }
+
+                    ControlMessageType.VIDEO_STOP -> {
+                        if (!requireAuthenticated(socket, msg, authenticatedSessionId)) break
+                        val reason = msg.data.optString("reason", "车机端主动退出投屏")
+                        AppLog.info("Video", "收到车机 VIDEO_STOP: $reason")
+                        onRemoteVideoStopRequested?.invoke(reason)
+                    }
+
+                    ControlMessageType.VIDEO_STATS -> {
+                        if (!requireAuthenticated(socket, msg, authenticatedSessionId)) break
+                        // 车机端周期回报解码统计（按需记录）
+                    }
+
                     ControlMessageType.DISCONNECT -> {
                         AppLog.info("Control", "车机主动断开连接: ${msg.data.optString("reason", "")}")
                         break
@@ -917,20 +1080,86 @@ class MobileCommServer(
             val parts = tokenPayload.split("|")
             val curSid = activeSessionId
             val curToken = activeDataToken
-            if (parts.size != 2 || curSid == null || curToken == null || parts[0] != curSid || parts[1] != curToken) {
+            if (parts.size !in 2..3 || curSid == null || curToken == null || parts[0] != curSid || parts[1] != curToken) {
                 DataFrameCodec.writeFrame(socket.outputStream, DataFrameType.AUTH_FAIL, 0, SystemClock.elapsedRealtimeNanos(), ByteArray(0))
                 closeQuietly(socket)
                 AppLog.warn("DataChan", "拒绝未认证或会话不匹配的数据通道连接")
                 return
             }
+            val channelMode = if (parts.size == 3) parts[2] else "SPEED_TEST"
 
             DataFrameCodec.writeFrame(socket.outputStream, DataFrameType.AUTH_OK, 0, SystemClock.elapsedRealtimeNanos(), ByteArray(0))
-            closeQuietly(activeDataSocket)
-            activeDataSocket = socket
-            AppLog.info("DataChan", "数据通道已绑定到当前认证会话")
+            if (channelMode == "VIDEO") {
+                videoSenderJob?.cancel()
+                closeQuietly(activeVideoSocket)
+                socket.soTimeout = 0
+                activeVideoSocket = socket
+                AppLog.info("Video", "视频专用数据通道已认证并绑定 (streamId=$activeVideoStreamId)")
+                videoSenderJob = scope?.launch { runVideoSenderLoop(socket) }
+                if (videoStreamingActive.get()) {
+                    activeVideoConfig?.let { notifyVideoConfig(it) }
+                    onKeyFrameRequested?.invoke()
+                }
+            } else {
+                closeQuietly(activeDataSocket)
+                activeDataSocket = socket
+                AppLog.info("DataChan", "吞吐测速数据通道已绑定到当前认证会话")
+            }
         } catch (e: Exception) {
             AppLog.warn("DataChan", "数据通道认证异常: ${e.message}")
             closeQuietly(socket)
+        }
+    }
+
+    private fun runVideoSenderLoop(socket: SSLSocket) {
+        val out = socket.outputStream
+        var sentConfigForStream = -1
+        try {
+            while (running.get() && !socket.isClosed && activeVideoSocket === socket) {
+                val pkt = videoQueue.pollBlocking(500L) ?: continue
+                if (!videoStreamingActive.get() || pkt.streamId != activeVideoStreamId) {
+                    continue
+                }
+                // 若新建立的视频通道尚未发过该流的 SPS/PPS，先补发最近缓存的配置帧
+                if (sentConfigForStream != pkt.streamId && pkt.frameType != DataFrameType.VIDEO_CONFIG_DATA) {
+                    val cfgPkt = videoQueue.latestConfigPacket()
+                    if (cfgPkt != null && cfgPkt.streamId == pkt.streamId) {
+                        DataFrameCodec.writeFrame(
+                            output = out,
+                            frameType = cfgPkt.frameType,
+                            sequence = cfgPkt.sequence,
+                            timestampNs = cfgPkt.ptsUs,
+                            payload = cfgPkt.data,
+                            payloadLength = cfgPkt.data.size,
+                            flags = cfgPkt.streamId and 0xFFFF
+                        )
+                        bytesSent.addAndGet((cfgPkt.data.size + DataFrameCodec.HEADER_BYTES).toLong())
+                        sentConfigForStream = pkt.streamId
+                    }
+                }
+                DataFrameCodec.writeFrame(
+                    output = out,
+                    frameType = pkt.frameType,
+                    sequence = pkt.sequence,
+                    timestampNs = pkt.ptsUs,
+                    payload = pkt.data,
+                    payloadLength = pkt.data.size,
+                    flags = pkt.streamId and 0xFFFF
+                )
+                if (pkt.frameType == DataFrameType.VIDEO_CONFIG_DATA) {
+                    sentConfigForStream = pkt.streamId
+                }
+                bytesSent.addAndGet((pkt.data.size + DataFrameCodec.HEADER_BYTES).toLong())
+            }
+        } catch (e: Exception) {
+            if (videoStreamingActive.get() && running.get()) {
+                AppLog.warn("Video", "视频数据通道发送中断: ${e.message}")
+            }
+        } finally {
+            closeQuietly(socket)
+            if (activeVideoSocket === socket) {
+                activeVideoSocket = null
+            }
         }
     }
 
@@ -1149,6 +1378,13 @@ class MobileCommServer(
         rttTestJob = null
         pendingPings.clear()
 
+        if (videoStreamingActive.get()) {
+            val stopCb = onRemoteVideoStopRequested
+            endVideoSession()
+            stopCb?.invoke("控制会话已断开: $reason")
+        } else {
+            endVideoSession()
+        }
         closeQuietly(activeDataSocket)
         closeQuietly(activeControlSocket)
         activeDataSocket = null

@@ -84,4 +84,15 @@ class CarLifeProtocolTest {
         val pubB64 = exchange.createPublicKeyBase64()
         assertTrue(pubB64.length > 200)
     }
+
+    @Test
+    fun hardKeyFrameRoundTrip() {
+        val wire = CarLifeProtocol.encodeCommandFrame(
+            CarLifeProtocol.TOUCH_CAR_HARD_KEY_CODE,
+            CarLifeProtocol.hardKeyPayload(CarLifeProtocol.HARD_KEY_SEEK_ADD)
+        )
+        val decoded = CarLifeProtocol.readFrame(ByteArrayInputStream(wire), CarLifeProtocol.PORT_TOUCH)
+        assertEquals(CarLifeProtocol.TOUCH_CAR_HARD_KEY_CODE, decoded.kind)
+        assertEquals(CarLifeProtocol.HARD_KEY_SEEK_ADD, CarLifeProtocol.firstIntField(decoded.payload, 1))
+    }
 }

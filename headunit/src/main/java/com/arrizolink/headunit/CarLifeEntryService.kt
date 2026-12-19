@@ -6,13 +6,17 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -20,6 +24,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -45,14 +50,72 @@ class CarLifeEntryService : Service() {
     private var windowManager: WindowManager? = null
     private var floatingView: TextView? = null
     private var floatingParams: WindowManager.LayoutParams? = null
+    private var mediaSession: MediaSession? = null
+    private var swcReceiverRegistered = false
+    private var callLongPressHandled = false
+
+    /**
+     * 监听奇瑞车机方向盘实体按键广播（com.saic.keyevent.hardkey.report）：
+     * - 仅在 CarLife 会话连接期间将上一首(88)、下一首(87)、接电话(5)、挂电话(6/长按5)转发至手机 CarLife；
+     * - 未连接 CarLife 时不干预原厂任何行为。
+     */
+    private val steeringWheelReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent?) {
+            if (intent?.action != ACTION_CHERY_HARDKEY_REPORT) return
+            val keyCode = intent.getIntExtra(EXTRA_HARDKEY_KEYCODE, -1)
+            val isDown = intent.getBooleanExtra(EXTRA_HARDKEY_DOWN, false)
+            val isLongPress = intent.getBooleanExtra(EXTRA_HARDKEY_LONGPRESS, false)
+            val receiver = CarLifeSessionHolder.get(this@CarLifeEntryService)
+            if (!receiver.isActive()) return
+
+            AppLog.info("SWC", "收到车机方向盘按键: keyCode=$keyCode down=$isDown longPress=$isLongPress")
+            when (keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                    if (!isDown && !isLongPress) {
+                        receiver.sendHardKey(CarLifeProtocol.HARD_KEY_SEEK_SUB, "上一首")
+                    }
+                }
+                KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                    if (!isDown && !isLongPress) {
+                        receiver.sendHardKey(CarLifeProtocol.HARD_KEY_SEEK_ADD, "下一首")
+                    }
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    if (!isDown && !isLongPress) {
+                        val playing = receiver.currentSnapshot().mediaAudioActive
+                        val code = if (playing) CarLifeProtocol.HARD_KEY_MEDIA_STOP else CarLifeProtocol.HARD_KEY_MEDIA_START
+                        receiver.sendHardKey(code, if (playing) "暂停" else "播放")
+                    }
+                }
+                KeyEvent.KEYCODE_CALL -> {
+                    if (isDown && isLongPress) {
+                        callLongPressHandled = true
+                        receiver.sendHardKey(CarLifeProtocol.HARD_KEY_PHONE_END, "长按挂断电话")
+                    } else if (!isDown) {
+                        if (callLongPressHandled) {
+                            callLongPressHandled = false
+                        } else if (!isLongPress) {
+                            receiver.sendHardKey(CarLifeProtocol.HARD_KEY_PHONE_CALL, "接听/打开电话")
+                        }
+                    }
+                }
+                KeyEvent.KEYCODE_ENDCALL -> {
+                    if (!isDown) {
+                        receiver.sendHardKey(CarLifeProtocol.HARD_KEY_PHONE_END, "挂断电话")
+                    }
+                }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
         startForegroundInternal()
+        registerSteeringWheelControls()
         CarLifeSeedExchange.prewarmAsync()
         startAutoConnectLoop()
-        AppLog.info("EntrySvc", "车机入口与自动直连服务已启动")
+        AppLog.info("EntrySvc", "车机入口、方向盘按键监听与自动直连服务已启动")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -82,9 +145,102 @@ class CarLifeEntryService : Service() {
         probeRunning.set(false)
         probeThread?.interrupt()
         probeThread = null
+        unregisterSteeringWheelControls()
         hideFloatingPill()
         AppLog.info("EntrySvc", "车机入口服务已停止")
         super.onDestroy()
+    }
+
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private fun registerSteeringWheelControls() {
+        if (!swcReceiverRegistered) {
+            val filter = IntentFilter(ACTION_CHERY_HARDKEY_REPORT)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    registerReceiver(steeringWheelReceiver, filter, Context.RECEIVER_EXPORTED)
+                } else {
+                    registerReceiver(steeringWheelReceiver, filter)
+                }
+                swcReceiverRegistered = true
+            } catch (e: Exception) {
+                AppLog.warn("SWC", "注册方向盘按键广播接收器失败: ${e.message}")
+            }
+        }
+        // 同时注册标准 Android MediaSession，兼容系统媒体键路由
+        if (mediaSession == null) {
+            mediaSession = MediaSession(this, "ArrizoLinkCarLife").apply {
+                setCallback(object : MediaSession.Callback() {
+                    override fun onSkipToPrevious() {
+                        CarLifeSessionHolder.get(this@CarLifeEntryService)
+                            .sendHardKey(CarLifeProtocol.HARD_KEY_SEEK_SUB, "MediaSession上一首")
+                    }
+
+                    override fun onSkipToNext() {
+                        CarLifeSessionHolder.get(this@CarLifeEntryService)
+                            .sendHardKey(CarLifeProtocol.HARD_KEY_SEEK_ADD, "MediaSession下一首")
+                    }
+
+                    override fun onPlay() {
+                        CarLifeSessionHolder.get(this@CarLifeEntryService)
+                            .sendHardKey(CarLifeProtocol.HARD_KEY_MEDIA_START, "MediaSession播放")
+                    }
+
+                    override fun onPause() {
+                        CarLifeSessionHolder.get(this@CarLifeEntryService)
+                            .sendHardKey(CarLifeProtocol.HARD_KEY_MEDIA_STOP, "MediaSession暂停")
+                    }
+                })
+                setPlaybackState(
+                    PlaybackState.Builder()
+                        .setActions(
+                            PlaybackState.ACTION_PLAY or
+                                PlaybackState.ACTION_PAUSE or
+                                PlaybackState.ACTION_PLAY_PAUSE or
+                                PlaybackState.ACTION_SKIP_TO_NEXT or
+                                PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                        )
+                        .setState(PlaybackState.STATE_PAUSED, 0L, 1f)
+                        .build()
+                )
+            }
+        }
+    }
+
+    private fun unregisterSteeringWheelControls() {
+        if (swcReceiverRegistered) {
+            swcReceiverRegistered = false
+            runCatching { unregisterReceiver(steeringWheelReceiver) }
+        }
+        mediaSession?.let {
+            runCatching {
+                it.isActive = false
+                it.release()
+            }
+        }
+        mediaSession = null
+    }
+
+    private fun syncMediaSessionActiveState(active: Boolean) {
+        val session = mediaSession ?: return
+        runCatching {
+            session.isActive = active
+            session.setPlaybackState(
+                PlaybackState.Builder()
+                    .setActions(
+                        PlaybackState.ACTION_PLAY or
+                            PlaybackState.ACTION_PAUSE or
+                            PlaybackState.ACTION_PLAY_PAUSE or
+                            PlaybackState.ACTION_SKIP_TO_NEXT or
+                            PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                    )
+                    .setState(
+                        if (active) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                        0L,
+                        if (active) 1f else 0f
+                    )
+                    .build()
+            )
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -193,8 +349,9 @@ class CarLifeEntryService : Service() {
      */
     private fun updateFloatingPillAppearance() {
         mainHandler.post {
-            val pill = floatingView ?: return@post
             val isStreaming = CarLifeSessionHolder.get(this).let { it.isActive() && it.currentSnapshot().streaming }
+            syncMediaSessionActiveState(isStreaming)
+            val pill = floatingView ?: return@post
             val dm = resources.displayMetrics
             val dp = { value: Float ->
                 TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, dm).toInt()
@@ -354,6 +511,11 @@ class CarLifeEntryService : Service() {
         const val ACTION_UPDATE_STATUS = "com.arrizolink.headunit.ACTION_UPDATE_STATUS"
         const val EXTRA_OPEN_CARLIFE_CAST = "extra_open_carlife_cast"
         const val EXTRA_TRIGGER_CARLIFE_CONNECT = "extra_trigger_carlife_connect"
+
+        private const val ACTION_CHERY_HARDKEY_REPORT = "com.saic.keyevent.hardkey.report"
+        private const val EXTRA_HARDKEY_KEYCODE = "android.intent.extra.hardkey.keycode"
+        private const val EXTRA_HARDKEY_DOWN = "android.intent.extra.hardkey.down"
+        private const val EXTRA_HARDKEY_LONGPRESS = "android.intent.extra.hardkey.longpress"
 
         fun startOrUpdate(context: Context, action: String = ACTION_REFRESH_CONFIG) {
             val intent = Intent(context.applicationContext, CarLifeEntryService::class.java).apply {

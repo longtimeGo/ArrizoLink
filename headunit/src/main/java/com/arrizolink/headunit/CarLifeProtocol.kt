@@ -74,10 +74,20 @@ object CarLifeProtocol {
     const val NAVI_TTS_END = 262146
     const val NAVI_TTS_DATA = 262147
 
-    // 触摸通道（9340）事件类型
+    // 触摸与车载硬按键通道（9340）事件类型
     const val TOUCH_DOWN = 425986
     const val TOUCH_UP = 425987
     const val TOUCH_MOVE = 425988
+    /** CarlifeCarHardKeyCode{int32 keycode=1}，与触摸同走 9340 通道 */
+    const val TOUCH_CAR_HARD_KEY_CODE = 0x68008
+
+    // 百度 CarLife 标准车载硬按键码（CommonParams）
+    const val HARD_KEY_PHONE_CALL = 2
+    const val HARD_KEY_PHONE_END = 3
+    const val HARD_KEY_SEEK_SUB = 15
+    const val HARD_KEY_SEEK_ADD = 16
+    const val HARD_KEY_MEDIA_START = 31
+    const val HARD_KEY_MEDIA_STOP = 32
 
     private const val COMMAND_HEADER_SIZE = 8
     private const val MEDIA_HEADER_SIZE = 12
@@ -234,6 +244,11 @@ object CarLifeProtocol {
         pbInt(1, width) + pbInt(2, height) + pbInt(3, fps)
 
     fun touchPayload(x: Int, y: Int): ByteArray = pbInt(1, x) + pbInt(2, y)
+
+    fun hardKeyPayload(keyCode: Int): ByteArray = pbInt(1, keyCode)
+
+    /** CarlifeThemeChange{int32 themeModes=1}: 0=日间、1=夜间 */
+    fun themeChangePayload(isNight: Boolean): ByteArray = pbInt(1, if (isNight) 1 else 0)
 
     // ---- Protobuf 字段解析 ----
 

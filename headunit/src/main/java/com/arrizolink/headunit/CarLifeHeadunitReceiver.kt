@@ -1,6 +1,8 @@
 package com.arrizolink.headunit
 
+import android.app.UiModeManager
 import android.content.Context
+import android.content.res.Configuration
 import android.os.SystemClock
 import android.view.Surface
 import com.arrizolink.protocol.DataFrameType
@@ -42,7 +44,8 @@ class CarLifeHeadunitReceiver(
     private val context: Context,
     @Volatile private var onStatusChanged: (CarLifeStatusSnapshot) -> Unit = {},
     @Volatile private var onVideoSizeChanged: (width: Int, height: Int) -> Unit = { _, _ -> },
-    @Volatile private var onSessionConnected: () -> Unit = {}
+    @Volatile private var onSessionConnected: () -> Unit = {},
+    @Volatile private var onReturnToCarRequested: () -> Unit = {}
 ) {
     private val active = AtomicBoolean(false)
     private val videoInitSent = AtomicBoolean(false)
@@ -100,11 +103,25 @@ class CarLifeHeadunitReceiver(
     private var lastManualDisconnectElapsedMs = 0L
     @Volatile
     private var lastKeyFrameRequestElapsedMs = 0L
+    private val hardKeyDedupeLock = Any()
+    private var lastHardKeyCode = -1
+    private var lastHardKeyElapsedMs = 0L
 
     @Volatile
     private var snapshot = CarLifeStatusSnapshot()
 
-    private val mediaAudioPlayer = CarLifeAudioPlayer(context, "媒体音乐(9240)", isNavigationTts = false)
+    private val mediaAudioPlayer = CarLifeAudioPlayer(
+        context = context,
+        channelLabel = "媒体音乐(9240)",
+        isNavigationTts = false,
+        onTransientPauseChanged = { paused ->
+            if (active.get()) {
+                val key = if (paused) CarLifeProtocol.HARD_KEY_MEDIA_STOP else CarLifeProtocol.HARD_KEY_MEDIA_START
+                val label = if (paused) "静音/来电自动暂停" else "焦点恢复自动续播"
+                sendHardKey(key, label)
+            }
+        }
+    )
     private val ttsAudioPlayer = CarLifeAudioPlayer(context, "导航语音(9241)", isNavigationTts = true)
 
     private val videoDecoder = HeadunitVideoDecoder(
@@ -135,11 +152,13 @@ class CarLifeHeadunitReceiver(
     fun setListeners(
         statusListener: (CarLifeStatusSnapshot) -> Unit,
         videoSizeListener: (Int, Int) -> Unit,
-        sessionConnectedListener: () -> Unit = {}
+        sessionConnectedListener: () -> Unit = {},
+        returnToCarListener: () -> Unit = {}
     ) {
         onStatusChanged = statusListener
         onVideoSizeChanged = videoSizeListener
         onSessionConnected = sessionConnectedListener
+        onReturnToCarRequested = returnToCarListener
         statusListener(snapshot)
     }
 
@@ -340,6 +359,66 @@ class CarLifeHeadunitReceiver(
             lastTouchX = x
             lastTouchY = y
             sendTouchSync(kind, x, y)
+        }
+    }
+
+    /**
+     * 通过 CarLife 9340 通道向手机发送车载实体硬按键事件（方向盘上一首/下一首/接听/挂断/播放暂停）。
+     * 内置 400ms 同键去重防抖，避免 MediaSession 与奇瑞按键广播同时触发导致“按一次切两首”。
+     */
+    fun sendHardKey(carLifeKeyCode: Int, label: String) {
+        if (!active.get()) return
+        val now = SystemClock.elapsedRealtime()
+        synchronized(hardKeyDedupeLock) {
+            if (carLifeKeyCode == lastHardKeyCode && (now - lastHardKeyElapsedMs) < 400L) {
+                return
+            }
+            lastHardKeyCode = carLifeKeyCode
+            lastHardKeyElapsedMs = now
+        }
+        touchExecutor.execute {
+            if (!active.get()) return@execute
+            val out: OutputStream = touchSocket?.getOutputStream() ?: return@execute
+            val plain = CarLifeProtocol.hardKeyPayload(carLifeKeyCode)
+            val wirePayload = if (encryptionActive) {
+                cipher?.encrypt(plain) ?: plain
+            } else {
+                plain
+            }
+            val frame = CarLifeProtocol.encodeCommandFrame(CarLifeProtocol.TOUCH_CAR_HARD_KEY_CODE, wirePayload)
+            synchronized(touchWriteLock) {
+                try {
+                    out.write(frame)
+                    out.flush()
+                    AppLog.info("SWC", "已转发方向盘按键至 CarLife: $label (hardKey=$carLifeKeyCode)")
+                } catch (e: Exception) {
+                    AppLog.warn("SWC", "转发方向盘按键失败 ($label): ${e.message}")
+                }
+            }
+        }
+    }
+
+    /**
+     * 向手机同步车机日间/夜间主题模式（HU_THEME_CHANGE = 0x18078），供高德地图与 Jovi 界面自动切换深浅色。
+     */
+    fun sendThemeMode(isNight: Boolean) {
+        if (!active.get()) return
+        Thread({
+            if (!active.get()) return@Thread
+            sendCommand(CarLifeProtocol.HU_THEME_CHANGE, CarLifeProtocol.themeChangePayload(isNight))
+            AppLog.info("CarLife", "已同步车机日夜主题至手机: ${if (isNight) "夜间深色" else "日间浅色"}")
+        }, "ArrizoLink-CarLifeTheme").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun isSystemNightMode(): Boolean {
+        val umm = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        return when (umm?.nightMode) {
+            UiModeManager.MODE_NIGHT_YES -> true
+            UiModeManager.MODE_NIGHT_NO -> false
+            else -> (context.applicationContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         }
     }
 
@@ -567,6 +646,7 @@ class CarLifeHeadunitReceiver(
                 activeSurface?.let { videoDecoder.attachSurface(it) }
                 sendCommand(CarLifeProtocol.VIDEO_ENCODER_START)
                 sendCommand(CarLifeProtocol.HU_GO_TO_FOREGROUND)
+                sendCommand(CarLifeProtocol.HU_THEME_CHANGE, CarLifeProtocol.themeChangePayload(isSystemNightMode()))
             }
 
             CarLifeProtocol.MD_FOREGROUND -> {
@@ -575,7 +655,8 @@ class CarLifeHeadunitReceiver(
             }
 
             CarLifeProtocol.MD_RETURN_TO_CAR -> {
-                AppLog.info("CarLife", "手机端请求返回原车界面 (MD_RETURN_TO_CAR)")
+                AppLog.info("CarLife", "手机端请求返回原车界面 (MD_RETURN_TO_CAR)，切回奇瑞原厂桌面")
+                onReturnToCarRequested()
             }
 
             else -> {

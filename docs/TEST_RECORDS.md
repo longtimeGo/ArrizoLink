@@ -257,8 +257,12 @@
     - [x] 媒体音乐（`9240` → `bus0_media_out`）+ 高德导航 TTS 播报（`9241` → `bus3_navi_out`）+ 车机物理音量键联动
     - [x] 反向触控、手机息屏保持、倒车影像切换恢复
     - [x] 开机/覆盖安装自启服务、后台无感自动直连与返回桌面边缘 `● 互联` / `● 互联中` 悬浮入口
+  - **方向盘实体按键与收尾打磨（2026-12-19 21:25 ~ 21:39）**：
+    - 实车抓取奇瑞 `WindowManager: reportHardKeyEvent` / `com.saic.keyevent.hardkey.report` 精确键码：上一首 `88`、下一首 `87`、接听 `5`、静音 `164`、音量 `24/25`。
+    - 已接入 `CarLifeEntryService` 方向盘按键转发（`TOUCH_CAR_HARD_KEY_CODE = 0x68008`）与标准 `MediaSession`，并修复现场日志发现的 `MediaSession + HardKey` 双触发问题（400ms 同键去重防抖）。
+    - 已打通 Jovi InCar 画面原生「车机桌面」图标（`MD_RETURN_TO_CAR = 0x10021`）、静音/来电 `AUDIOFOCUS_LOSS_TRANSIENT` 自动暂停与 `AUDIOFOCUS_GAIN` 自动续播、以及 `UiModeManager` 车机日夜主题同步（`HU_THEME_CHANGE = 0x18078`）；全量单测与 Lint 0 错误并已推装至车机，待日常行车体验验证。
   - **仍待后续验证项（严禁标为已通过）**：
-    - [ ] 手机蓝牙 HFP 来电/去电打断 CarLife 音乐后的自动恢复实测
+    - [ ] 方向盘去重切歌、原生「车机桌面」图标点击、静音/来电自动暂停续播与大灯日夜主题联动最终目视复测
     - [ ] 车机彻底断电冷启动 `BOOT_COMPLETED` 自启与脱离电脑日常通勤验证
     - [ ] 连续 30~60 分钟长途导航温升与稳定性烤机
     - [ ] 车机顶棚麦克风回传 CarLife 语音助手（`9242` VR 通道，当前通话走原厂蓝牙 HFP 不受影响）

@@ -16,13 +16,15 @@ import android.media.AudioTrack
 class CarLifeAudioPlayer(
     context: Context,
     private val channelLabel: String,
-    private val isNavigationTts: Boolean
+    private val isNavigationTts: Boolean,
+    private val onTransientPauseChanged: ((paused: Boolean) -> Unit)? = null
 ) {
     private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val lock = Any()
     private var track: AudioTrack? = null
     private var focusRequest: AudioFocusRequest? = null
     private var focusHeld = false
+    private var pausedByTransientLoss = false
     private var currentSampleRate = 0
     private var currentChannels = 0
     private var totalPcmBytes = 0L
@@ -48,10 +50,38 @@ class CarLifeAudioPlayer(
         AppLog.info("CarLifeAudio", "$channelLabel 收到系统音频焦点变化: change=$change")
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> {
-                synchronized(lock) { focusHeld = false }
+                synchronized(lock) {
+                    focusHeld = false
+                    pausedByTransientLoss = false
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                var shouldNotifyPause = false
+                synchronized(lock) {
+                    focusHeld = false
+                    if (!isNavigationTts && track?.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                        pausedByTransientLoss = true
+                        runCatching { track?.pause() }
+                        shouldNotifyPause = true
+                    }
+                }
+                if (shouldNotifyPause) {
+                    onTransientPauseChanged?.invoke(true)
+                }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
-                synchronized(lock) { focusHeld = true }
+                var shouldNotifyResume = false
+                synchronized(lock) {
+                    focusHeld = true
+                    if (pausedByTransientLoss) {
+                        pausedByTransientLoss = false
+                        runCatching { track?.play() }
+                        shouldNotifyResume = true
+                    }
+                }
+                if (shouldNotifyResume) {
+                    onTransientPauseChanged?.invoke(false)
+                }
             }
         }
     }

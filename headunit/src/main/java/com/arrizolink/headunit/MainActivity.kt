@@ -1,10 +1,12 @@
 package com.arrizolink.headunit
 
 import android.annotation.SuppressLint
+import android.app.UiModeManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -116,6 +118,11 @@ class MainActivity : AppCompatActivity() {
                     applyImmersiveFullscreen()
                     CarLifeEntryService.startOrUpdate(this, CarLifeEntryService.ACTION_UPDATE_STATUS)
                 }
+            },
+            returnToCarListener = {
+                runOnUiThread {
+                    returnToOemLauncher()
+                }
             }
         )
 
@@ -181,10 +188,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (carLifeReceiver.isActive()) {
+            val umm = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            val isNight = when (umm?.nightMode) {
+                UiModeManager.MODE_NIGHT_YES -> true
+                UiModeManager.MODE_NIGHT_NO -> false
+                else -> (newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            }
+            carLifeReceiver.sendThemeMode(isNight)
+        }
+    }
+
     override fun onDestroy() {
         mainHandler.removeCallbacks(hideQuickBarRunnable)
         carLifeReceiver.detachSurface()
-        carLifeReceiver.setListeners({}, { _, _ -> }, {})
+        carLifeReceiver.setListeners({}, { _, _ -> }, {}, {})
         if (isFinishing && !CarLifeSessionHolder.isKeepConnOnHomeEnabled(this)) {
             carLifeReceiver.disconnect("应用退出", markManual = true)
         }

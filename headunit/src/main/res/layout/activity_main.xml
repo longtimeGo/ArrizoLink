@@ -1,583 +1,386 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 动态适配车机实际窗口（如 1533x720）的轻量化车载横屏布局，不硬编码 1920x720 -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- 纯粹的车机端百度 CarLife / Jovi InCar 无线满屏承接界面：无多余调试标签页，投屏即边缘到边缘全屏 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_page"
-    android:orientation="horizontal">
+    android:background="#000000"
+    android:keepScreenOn="true">
 
-    <!-- 左侧车载导航栏：大触控区域，高对比度 -->
-    <LinearLayout
-        android:layout_width="210dp"
-        android:layout_height="match_parent"
-        android:background="@color/bg_rail"
-        android:orientation="vertical"
-        android:padding="14dp">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="ArrizoLink"
-            android:textColor="@color/text_primary"
-            android:textSize="22sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvRailSubtitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="车机端 · P03 投屏"
-            android:textColor="@color/accent_teal"
-            android:textSize="13sp" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginVertical="10dp"
-            android:background="@color/divider" />
-
-        <Button
-            android:id="@+id/btnNavHome"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginBottom="6dp"
-            android:background="@drawable/bg_button_primary"
-            android:text="连接首页"
-            android:textColor="@color/on_accent"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/btnNavCast"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginBottom="6dp"
-            android:background="@drawable/bg_button_secondary"
-            android:text="实时投屏"
-            android:textColor="@color/accent_teal"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/btnNavPerf"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginBottom="6dp"
-            android:background="@drawable/bg_button_secondary"
-            android:text="通信测试"
-            android:textColor="@color/text_primary"
-            android:textSize="15sp" />
-
-        <Button
-            android:id="@+id/btnNavDiagnostics"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginBottom="6dp"
-            android:background="@drawable/bg_button_secondary"
-            android:text="能力检测"
-            android:textColor="@color/text_primary"
-            android:textSize="15sp" />
-
-        <Button
-            android:id="@+id/btnNavLogs"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginBottom="6dp"
-            android:background="@drawable/bg_button_secondary"
-            android:text="运行日志"
-            android:textColor="@color/text_primary"
-            android:textSize="15sp" />
-
-        <Button
-            android:id="@+id/btnNavSettings"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:background="@drawable/bg_button_secondary"
-            android:text="基础设置"
-            android:textColor="@color/text_primary"
-            android:textSize="15sp" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1" />
-
-        <TextView
-            android:id="@+id/tvWindowBadge"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="8dp"
-            android:text="窗口: 检测中..."
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
-
-        <Button
-            android:id="@+id/btnReturnHome"
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:background="@drawable/bg_button_exit"
-            android:text="返回原厂桌面"
-            android:textColor="@color/on_accent"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <View
-        android:layout_width="1dp"
-        android:layout_height="match_parent"
-        android:background="@color/divider" />
-
-    <!-- 右侧主工作区 -->
+    <!-- 1. 满屏视频承载层（自动铺满 1533x720 可用窗口或沉浸全屏 1920x720） -->
     <FrameLayout
-        android:layout_width="0dp"
+        android:id="@+id/castVideoContainer"
+        android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:padding="14dp">
+        android:background="#000000">
 
-        <!-- 1. 连接首页（P02 实时连接管理 + 设备发现 + 手动 IP 连接） -->
-        <LinearLayout
-            android:id="@+id/panelHome"
+        <SurfaceView
+            android:id="@+id/castSurfaceView"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:baselineAligned="false"
-            android:orientation="horizontal">
+            android:layout_gravity="center" />
 
-            <!-- 左栏：当前连接状态与网络概要 -->
-            <ScrollView
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_marginEnd="12dp"
-                android:layout_weight="0.95"
-                android:background="@drawable/bg_card"
-                android:padding="16dp">
+        <!-- 可选单行性能诊断悬浮条（默认隐藏，避免干扰驾驶） -->
+        <TextView
+            android:id="@+id/tvCastOverlayStats"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_margin="10dp"
+            android:background="#AA000000"
+            android:fontFamily="monospace"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="5dp"
+            android:text="CarLife | 0 FPS"
+            android:textColor="#E0F2FE"
+            android:textSize="11sp"
+            android:visibility="gone" />
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical">
+        <!-- 投屏时右上角极简半透明呼出按钮（几乎不遮挡画面） -->
+        <Button
+            android:id="@+id/btnCastMenu"
+            android:layout_width="42dp"
+            android:layout_height="34dp"
+            android:layout_gravity="top|end"
+            android:layout_margin="8dp"
+            android:alpha="0.48"
+            android:background="@drawable/bg_button_secondary"
+            android:minWidth="0dp"
+            android:padding="0dp"
+            android:text="···"
+            android:textColor="#FFFFFF"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
 
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="无线连接状态"
-                        android:textColor="@color/text_primary"
-                        android:textSize="20sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvHeadunitConnectionStatus"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:lineSpacingExtra="5dp"
-                        android:text="连接状态：未连接"
-                        android:textColor="@color/accent_amber"
-                        android:textSize="15sp" />
-
-                    <TextView
-                        android:id="@+id/tvHeadunitNetInfo"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:lineSpacingExtra="4dp"
-                        android:text="正在检测车机 Wi-Fi 与 IPv4..."
-                        android:textColor="@color/text_secondary"
-                        android:textSize="13sp" />
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
-                        android:orientation="horizontal">
-
-                        <Button
-                            android:id="@+id/btnDiscoverDevices"
-                            android:layout_width="0dp"
-                            android:layout_height="52dp"
-                            android:layout_marginEnd="8dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_button_primary"
-                            android:text="搜索附近手机"
-                            android:textColor="@color/on_accent"
-                            android:textSize="15sp" />
-
-                        <Button
-                            android:id="@+id/btnRefreshHeadunitNet"
-                            android:layout_width="0dp"
-                            android:layout_height="52dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_button_secondary"
-                            android:text="网络检测"
-                            android:textColor="@color/text_primary"
-                            android:textSize="15sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:orientation="horizontal">
-
-                        <Button
-                            android:id="@+id/btnReconnect"
-                            android:layout_width="0dp"
-                            android:layout_height="50dp"
-                            android:layout_marginEnd="8dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_button_secondary"
-                            android:text="重新连接"
-                            android:textColor="@color/accent_teal"
-                            android:textSize="15sp" />
-
-                        <Button
-                            android:id="@+id/btnDisconnect"
-                            android:layout_width="0dp"
-                            android:layout_height="50dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_button_secondary"
-                            android:text="断开连接"
-                            android:textColor="@color/accent_amber"
-                            android:textSize="15sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:orientation="horizontal">
-
-                        <Button
-                            android:id="@+id/btnGoPerfFromHome"
-                            android:layout_width="0dp"
-                            android:layout_height="48dp"
-                            android:layout_marginEnd="8dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_button_secondary"
-                            android:text="进入通信测试"
-                            android:textColor="@color/text_primary"
-                            android:textSize="14sp" />
-
-                        <Button
-                            android:id="@+id/btnClearTrustedMobiles"
-                            android:layout_width="0dp"
-                            android:layout_height="48dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_button_secondary"
-                            android:text="删除配对记录"
-                            android:textColor="@color/accent_danger"
-                            android:textSize="14sp" />
-                    </LinearLayout>
-                </LinearLayout>
-            </ScrollView>
-
-            <!-- 右栏：发现结果列表 + 手动 IP 连接与首次配对 -->
-            <ScrollView
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1.05"
-                android:background="@drawable/bg_card"
-                android:padding="16dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="手动 IP 连接与首次配对"
-                        android:textColor="@color/text_primary"
-                        android:textSize="20sp"
-                        android:textStyle="bold" />
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:orientation="horizontal">
-
-                        <EditText
-                            android:id="@+id/etPhoneIp"
-                            android:layout_width="0dp"
-                            android:layout_height="50dp"
-                            android:layout_marginEnd="8dp"
-                            android:layout_weight="1.4"
-                            android:background="@drawable/bg_button_secondary"
-                            android:hint="手机 IPv4（如 192.168.x.x）"
-                            android:inputType="textUri"
-                            android:paddingHorizontal="12dp"
-                            android:textColor="@color/text_primary"
-                            android:textColorHint="@color/text_secondary"
-                            android:textSize="15sp" />
-
-                        <EditText
-                            android:id="@+id/etPhonePort"
-                            android:layout_width="110dp"
-                            android:layout_height="50dp"
-                            android:background="@drawable/bg_button_secondary"
-                            android:hint="端口"
-                            android:inputType="number"
-                            android:paddingHorizontal="10dp"
-                            android:text="18686"
-                            android:textColor="@color/text_primary"
-                            android:textSize="15sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:orientation="horizontal">
-
-                        <EditText
-                            android:id="@+id/etPairingCode"
-                            android:layout_width="0dp"
-                            android:layout_height="50dp"
-                            android:layout_marginEnd="8dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_button_secondary"
-                            android:hint="首次配对输入 6 位码（已配对可留空）"
-                            android:inputType="number"
-                            android:maxLength="6"
-                            android:paddingHorizontal="12dp"
-                            android:textColor="@color/text_primary"
-                            android:textColorHint="@color/text_secondary"
-                            android:textSize="15sp" />
-
-                        <Button
-                            android:id="@+id/btnManualConnect"
-                            android:layout_width="160dp"
-                            android:layout_height="50dp"
-                            android:background="@drawable/bg_button_primary"
-                            android:text="连接 / 配对"
-                            android:textColor="@color/on_accent"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <View
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:layout_marginVertical="14dp"
-                        android:background="@color/divider" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="局域网发现结果（UDP 18688）"
-                        android:textColor="@color/text_primary"
-                        android:textSize="16sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvDiscoveryHint"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:lineSpacingExtra="3dp"
-                        android:text="点击“搜索附近手机”自动探测局域网内已启动服务的手机端；若热点限制广播，请直接使用上方手动 IP 连接。"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="13sp" />
-
-                    <LinearLayout
-                        android:id="@+id/containerDiscoveredDevices"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:orientation="vertical" />
-                </LinearLayout>
-            </ScrollView>
-        </LinearLayout>
-
-        <!-- 1.5 独立实时无线投屏页（P03：最大化居中缩放 SurfaceView + 精简状态栏） -->
+        <!-- 投屏悬浮快捷条（点击右上角 ··· 呼出，6 秒无操作自动收起） -->
         <LinearLayout
-            android:id="@+id/panelCast"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical"
+            android:id="@+id/castQuickBar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_margin="10dp"
+            android:background="@drawable/bg_card"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="6dp"
             android:visibility="gone">
 
-            <!-- 精简顶部状态与操作条 -->
+            <TextView
+                android:id="@+id/tvQuickBarInfo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:text="Jovi InCar"
+                android:textColor="@color/accent_teal"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnQuickHome"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_button_secondary"
+                android:minWidth="0dp"
+                android:paddingHorizontal="12dp"
+                android:text="返回桌面"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnQuickKeyFrame"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_button_secondary"
+                android:minWidth="0dp"
+                android:paddingHorizontal="12dp"
+                android:text="刷新画面"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnQuickStats"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_button_secondary"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="FPS"
+                android:textColor="@color/accent_teal"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnQuickSettings"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_button_secondary"
+                android:minWidth="0dp"
+                android:paddingHorizontal="12dp"
+                android:text="设置"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnQuickDisconnect"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:background="@drawable/bg_button_exit"
+                android:minWidth="0dp"
+                android:paddingHorizontal="12dp"
+                android:text="断开"
+                android:textColor="@color/on_accent"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- 2. 待机 / 自动连接引导页（收到首帧视频后自动完全隐藏） -->
+    <FrameLayout
+        android:id="@+id/panelStandby"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/bg_page"
+        android:padding="24dp">
+
+        <LinearLayout
+            android:layout_width="760dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="28dp">
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
-                android:background="@drawable/bg_card"
                 android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="8dp">
+                android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/tvCastHeaderStatus"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="等待手机端发起投屏（连接手机后在手机端点击“开始投屏”）"
+                    android:text="ArrizoLink · 无线 CarLife"
                     android:textColor="@color/text_primary"
-                    android:textSize="14sp"
+                    android:textSize="26sp"
                     android:textStyle="bold" />
 
-                <Button
-                    android:id="@+id/btnToggleCastStats"
+                <TextView
+                    android:id="@+id/tvStandbyBadge"
                     android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:layout_marginEnd="8dp"
+                    android:layout_height="wrap_content"
                     android:background="@drawable/bg_button_secondary"
-                    android:paddingHorizontal="12dp"
-                    android:text="隐藏诊断"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
-
-                <Button
-                    android:id="@+id/btnRequestKeyFrame"
-                    android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:layout_marginEnd="8dp"
-                    android:background="@drawable/bg_button_secondary"
-                    android:paddingHorizontal="12dp"
-                    android:text="刷新关键帧"
-                    android:textColor="@color/accent_teal"
-                    android:textSize="13sp" />
-
-                <Button
-                    android:id="@+id/btnExitCast"
-                    android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:background="@drawable/bg_button_exit"
                     android:paddingHorizontal="14dp"
-                    android:text="退出投屏"
-                    android:textColor="@color/on_accent"
-                    android:textSize="13sp"
+                    android:paddingVertical="6dp"
+                    android:text="待机中"
+                    android:textColor="@color/accent_teal"
+                    android:textSize="14sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- 最大化视频显示容器：保持手机原始画面比例居中，不拉伸、不裁切 -->
-            <FrameLayout
-                android:id="@+id/castVideoContainer"
+            <TextView
+                android:id="@+id/tvStandbyStage"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:lineSpacingExtra="4dp"
+                android:text="等待手机端 Jovi InCar / 百度 CarLife 无线连接..."
+                android:textColor="@color/accent_amber"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvStandbyNetInfo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:lineSpacingExtra="4dp"
+                android:text="正在检测车机 Wi-Fi 与手机热点网关..."
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_button_secondary"
+                android:lineSpacingExtra="4dp"
+                android:padding="14dp"
+                android:text="使用步骤：1. 车机 Wi-Fi 连接手机热点   →   2. 手机打开「智能车载 / 百度 CarLife」点击「开始连接」，车机将自动全屏接入（支持横屏导航、反向触控、息屏与双路声音）"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnConnectCarLife"
+                android:layout_width="match_parent"
+                android:layout_height="58dp"
+                android:layout_marginTop="20dp"
+                android:background="@drawable/bg_button_primary"
+                android:text="立即连接 Jovi InCar / 百度 CarLife"
+                android:textColor="@color/on_accent"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnOpenSettings"
+                    android:layout_width="0dp"
+                    android:layout_height="50dp"
+                    android:layout_marginEnd="10dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_button_secondary"
+                    android:text="设置与日志"
+                    android:textColor="@color/text_primary"
+                    android:textSize="15sp" />
+
+                <Button
+                    android:id="@+id/btnRefreshNet"
+                    android:layout_width="0dp"
+                    android:layout_height="50dp"
+                    android:layout_marginEnd="10dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_button_secondary"
+                    android:text="刷新网络"
+                    android:textColor="@color/accent_teal"
+                    android:textSize="15sp" />
+
+                <Button
+                    android:id="@+id/btnReturnHome"
+                    android:layout_width="0dp"
+                    android:layout_height="50dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_button_exit"
+                    android:text="返回原厂桌面"
+                    android:textColor="@color/on_accent"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvStandbyFooter"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="窗口尺寸: 检测中... | 悬浮入口权限: 检测中..."
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- 3. 精简设置与运行日志弹窗层（按需打开，不常驻占用空间） -->
+    <FrameLayout
+        android:id="@+id/panelSettingsOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#CC000000"
+        android:clickable="true"
+        android:focusable="true"
+        android:padding="20dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="860dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="20dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="ArrizoLink CarLife 设置与日志"
+                    android:textColor="@color/text_primary"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnCloseSettings"
+                    android:layout_width="110dp"
+                    android:layout_height="44dp"
+                    android:background="@drawable/bg_button_primary"
+                    android:text="完成"
+                    android:textColor="@color/on_accent"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <ScrollView
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_weight="1"
-                android:background="#000000">
-
-                <SurfaceView
-                    android:id="@+id/castSurfaceView"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:layout_gravity="center" />
-
-                <TextView
-                    android:id="@+id/tvCastEmptyHint"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center"
-                    android:background="#AA000000"
-                    android:paddingHorizontal="20dp"
-                    android:paddingVertical="12dp"
-                    android:text="等待手机端画面...\n请在已连接的手机上点击「开始投屏」"
-                    android:textAlignment="center"
-                    android:textColor="#FFFFFF"
-                    android:textSize="16sp" />
-
-                <TextView
-                    android:id="@+id/tvCastOverlayStats"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="top|start"
-                    android:layout_margin="10dp"
-                    android:background="#99000000"
-                    android:fontFamily="monospace"
-                    android:paddingHorizontal="10dp"
-                    android:paddingVertical="6dp"
-                    android:text="解码器：- | 接收/解码/渲染：0/0/0 FPS | 码率：0.00 Mbps"
-                    android:textColor="#E0F2FE"
-                    android:textSize="11sp" />
-            </FrameLayout>
-        </LinearLayout>
-
-        <!-- 2. 独立网络性能测试页（P02 RTT + 双向吞吐量 + 并发控制测试） -->
-        <LinearLayout
-            android:id="@+id/panelPerfTest"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:baselineAligned="false"
-            android:orientation="horizontal"
-            android:visibility="gone">
-
-            <!-- 左栏：测试控制区 -->
-            <ScrollView
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_marginEnd="12dp"
-                android:layout_weight="0.95"
-                android:background="@drawable/bg_card"
-                android:padding="16dp">
+                android:layout_marginTop="12dp"
+                android:layout_weight="1">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical">
 
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="1. 控制通道消息与 RTT 延迟测试"
-                        android:textColor="@color/text_primary"
-                        android:textSize="17sp"
-                        android:textStyle="bold" />
-
-                    <LinearLayout
+                    <CheckBox
+                        android:id="@+id/cbAutoConnectCarLife"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:orientation="horizontal">
+                        android:checked="true"
+                        android:text="开机后台待命并自动直连手机 Jovi InCar / CarLife"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
 
-                        <Button
-                            android:id="@+id/btnHuSendTestMsg"
-                            android:layout_width="0dp"
-                            android:layout_height="46dp"
-                            android:layout_marginEnd="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_button_secondary"
-                            android:text="测试消息"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13sp" />
+                    <CheckBox
+                        android:id="@+id/cbEnableFloatingEntry"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:checked="true"
+                        android:text="返回原厂桌面后在屏幕边缘显示半透明“● 互联”悬浮入口（可拖动）"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
 
-                        <Button
-                            android:id="@+id/btnHuRtt20"
-                            android:layout_width="0dp"
-                            android:layout_height="46dp"
-                            android:layout_marginEnd="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_button_primary"
-                            android:text="RTT 20次"
-                            android:textColor="@color/on_accent"
-                            android:textSize="13sp" />
+                    <CheckBox
+                        android:id="@+id/cbImmersiveFullscreen"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:checked="true"
+                        android:text="请求沉浸全屏模式（隐藏原厂左右系统边栏）"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
 
-                        <Button
-                            android:id="@+id/btnHuRtt100"
-                            android:layout_width="0dp"
-                            android:layout_height="46dp"
-                            android:layout_marginEnd="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_button_secondary"
-                            android:text="RTT 100次"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13sp" />
+                    <CheckBox
+                        android:id="@+id/cbAvoidLeftAvatar"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:checked="true"
+                        android:text="左侧留白 192px 避让左上角“小奇”图标（画面 1728×720，不遮挡 CarLife 按钮）"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
 
-                        <Button
-                            android:id="@+id/btnHuRttCont"
-                            android:layout_width="0dp"
-                            android:layout_height="46dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_button_secondary"
-                            android:text="持续RTT"
-                            android:textColor="@color/accent_teal"
-                            android:textSize="13sp" />
-                    </LinearLayout>
+                    <CheckBox
+                        android:id="@+id/cbKeepConnOnHome"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:checked="true"
+                        android:text="返回原厂桌面时保持后台音乐、导航播报与会话不断开"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
 
                     <View
                         android:layout_width="match_parent"
@@ -585,266 +388,70 @@
                         android:layout_marginVertical="12dp"
                         android:background="@color/divider" />
 
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="2. 独立数据通道吞吐量测试（并发心跳监测）"
-                        android:textColor="@color/text_primary"
-                        android:textSize="17sp"
-                        android:textStyle="bold" />
-
-                    <RadioGroup
-                        android:id="@+id/rgSpeedDirection"
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
+                        android:gravity="center_vertical"
                         android:orientation="horizontal">
 
-                        <RadioButton
-                            android:id="@+id/rbDirMobileToHu"
-                            android:layout_width="wrap_content"
+                        <TextView
+                            android:id="@+id/tvOverlayPermStatus"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:layout_marginEnd="16dp"
-                            android:checked="true"
-                            android:text="手机发 → 车机收"
-                            android:textColor="@color/text_primary"
-                            android:textSize="14sp" />
+                            android:layout_marginEnd="10dp"
+                            android:layout_weight="1"
+                            android:text="悬浮窗权限：检测中..."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13sp" />
 
-                        <RadioButton
-                            android:id="@+id/rbDirHuToMobile"
+                        <Button
+                            android:id="@+id/btnCheckOverlayPerm"
                             android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="车机发 → 手机收"
-                            android:textColor="@color/text_primary"
-                            android:textSize="14sp" />
-                    </RadioGroup>
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:text="目标速率档位 (Mbps)"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="13sp" />
-
-                    <RadioGroup
-                        android:id="@+id/rgSpeedRate"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal">
-
-                        <RadioButton
-                            android:id="@+id/rbRate2"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="2M"
-                            android:textColor="@color/text_primary" />
-
-                        <RadioButton
-                            android:id="@+id/rbRate4"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="4M"
-                            android:textColor="@color/text_primary" />
-
-                        <RadioButton
-                            android:id="@+id/rbRate6"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:checked="true"
-                            android:text="6M"
-                            android:textColor="@color/text_primary" />
-
-                        <RadioButton
-                            android:id="@+id/rbRate8"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="8M"
-                            android:textColor="@color/text_primary" />
-
-                        <RadioButton
-                            android:id="@+id/rbRate10"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="10M"
-                            android:textColor="@color/text_primary" />
-
-                        <RadioButton
-                            android:id="@+id/rbRate15"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="15M"
-                            android:textColor="@color/text_primary" />
-                    </RadioGroup>
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:text="测试时长"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="13sp" />
-
-                    <RadioGroup
-                        android:id="@+id/rgSpeedDuration"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal">
-
-                        <RadioButton
-                            android:id="@+id/rbDur10"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginEnd="14dp"
-                            android:checked="true"
-                            android:text="10秒"
-                            android:textColor="@color/text_primary" />
-
-                        <RadioButton
-                            android:id="@+id/rbDur30"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginEnd="14dp"
-                            android:text="30秒"
-                            android:textColor="@color/text_primary" />
-
-                        <RadioButton
-                            android:id="@+id/rbDur60"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginEnd="14dp"
-                            android:text="60秒"
-                            android:textColor="@color/text_primary" />
-
-                        <RadioButton
-                            android:id="@+id/rbDur300"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="300秒"
-                            android:textColor="@color/text_primary" />
-                    </RadioGroup>
+                            android:layout_height="40dp"
+                            android:background="@drawable/bg_button_secondary"
+                            android:paddingHorizontal="12dp"
+                            android:text="检查/申请悬浮权限"
+                            android:textColor="@color/accent_teal"
+                            android:textSize="13sp" />
+                    </LinearLayout>
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
+                        android:gravity="center_vertical"
                         android:orientation="horizontal">
 
-                        <Button
-                            android:id="@+id/btnStartSpeedTest"
+                        <EditText
+                            android:id="@+id/etManualPhoneIp"
                             android:layout_width="0dp"
-                            android:layout_height="50dp"
+                            android:layout_height="44dp"
                             android:layout_marginEnd="8dp"
                             android:layout_weight="1"
-                            android:background="@drawable/bg_button_primary"
-                            android:text="开始吞吐测试"
-                            android:textColor="@color/on_accent"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
+                            android:background="@drawable/bg_button_secondary"
+                            android:hint="备用手机 IP（默认自动识别热点网关，通常留空即可）"
+                            android:inputType="textUri"
+                            android:paddingHorizontal="12dp"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
+                            android:textSize="14sp" />
 
                         <Button
-                            android:id="@+id/btnStopAllPerfTests"
-                            android:layout_width="130dp"
-                            android:layout_height="50dp"
+                            android:id="@+id/btnSaveManualIp"
+                            android:layout_width="wrap_content"
+                            android:layout_height="44dp"
                             android:background="@drawable/bg_button_secondary"
-                            android:text="停止测试"
-                            android:textColor="@color/accent_amber"
-                            android:textSize="15sp" />
+                            android:paddingHorizontal="14dp"
+                            android:text="保存 IP"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp" />
                     </LinearLayout>
-                </LinearLayout>
-            </ScrollView>
 
-            <!-- 右栏：实时测试结果与报告导出 -->
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1.05"
-                android:orientation="vertical">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal">
-
-                    <Button
-                        android:id="@+id/btnHuCopyPerf"
-                        android:layout_width="0dp"
-                        android:layout_height="46dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_button_secondary"
-                        android:text="复制测试报告"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
-
-                    <Button
-                        android:id="@+id/btnHuExportPerfJson"
-                        android:layout_width="0dp"
-                        android:layout_height="46dp"
-                        android:layout_marginEnd="8dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_button_secondary"
-                        android:text="导出JSON"
-                        android:textColor="@color/accent_teal"
-                        android:textSize="14sp" />
-
-                    <Button
-                        android:id="@+id/btnHuExportPerfTxt"
-                        android:layout_width="0dp"
-                        android:layout_height="46dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_button_secondary"
-                        android:text="导出TXT"
-                        android:textColor="@color/accent_teal"
-                        android:textSize="14sp" />
-                </LinearLayout>
-
-                <ScrollView
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_marginTop="10dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_card"
-                    android:padding="14dp">
-
-                    <TextView
-                        android:id="@+id/tvHuPerfReport"
+                    <View
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
-                        android:lineSpacingExtra="4dp"
-                        android:text="连接手机端后即可执行 RTT 延迟测试与 2~20Mbps 独立数据通道吞吐测试。"
-                        android:textColor="@color/text_primary"
-                        android:textIsSelectable="true"
-                        android:textSize="13sp" />
-                </ScrollView>
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- 3. 能力检测与 H.264 本地解码实测页（完整保留 P01 功能） -->
-        <LinearLayout
-            android:id="@+id/panelDiagnostics"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:baselineAligned="false"
-            android:orientation="horizontal"
-            android:visibility="gone">
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_marginEnd="12dp"
-                android:layout_weight="0.46"
-                android:orientation="vertical">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_marginBottom="10dp"
-                    android:layout_weight="1.45"
-                    android:background="@drawable/bg_card"
-                    android:orientation="vertical"
-                    android:padding="12dp">
+                        android:layout_height="1dp"
+                        android:layout_marginVertical="12dp"
+                        android:background="@color/divider" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -856,436 +463,53 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="本地 H.264 解码实测"
+                            android:text="运行日志（故障排查）"
                             android:textColor="@color/text_primary"
-                            android:textSize="16sp"
+                            android:textSize="15sp"
                             android:textStyle="bold" />
 
+                        <Button
+                            android:id="@+id/btnCopyLogs"
+                            android:layout_width="wrap_content"
+                            android:layout_height="38dp"
+                            android:layout_marginEnd="8dp"
+                            android:background="@drawable/bg_button_secondary"
+                            android:paddingHorizontal="12dp"
+                            android:text="复制日志"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp" />
+
+                        <Button
+                            android:id="@+id/btnClearLogs"
+                            android:layout_width="wrap_content"
+                            android:layout_height="38dp"
+                            android:background="@drawable/bg_button_secondary"
+                            android:paddingHorizontal="12dp"
+                            android:text="清空"
+                            android:textColor="@color/accent_amber"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <ScrollView
+                        android:id="@+id/scrollLogs"
+                        android:layout_width="match_parent"
+                        android:layout_height="200dp"
+                        android:layout_marginTop="8dp"
+                        android:background="#111827"
+                        android:padding="10dp">
+
                         <TextView
-                            android:id="@+id/tvSurfaceSize"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Surface: 0x0"
-                            android:textColor="@color/accent_teal"
-                            android:textSize="12sp" />
-                    </LinearLayout>
-
-                    <FrameLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="0dp"
-                        android:layout_marginVertical="6dp"
-                        android:layout_weight="1"
-                        android:background="#000000">
-
-                        <SurfaceView
-                            android:id="@+id/surfaceH264Preview"
+                            android:id="@+id/tvLogContent"
                             android:layout_width="match_parent"
-                            android:layout_height="match_parent" />
-                    </FrameLayout>
-
-                    <TextView
-                        android:id="@+id/tvH264Result"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="尚未运行本地 H.264 解码测试"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:orientation="horizontal">
-
-                        <Button
-                            android:id="@+id/btnRunH264Hw"
-                            android:layout_width="0dp"
-                            android:layout_height="44dp"
-                            android:layout_marginEnd="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_button_primary"
-                            android:text="硬解优先实测"
-                            android:textColor="@color/on_accent"
-                            android:textSize="13sp" />
-
-                        <Button
-                            android:id="@+id/btnRunH264Auto"
-                            android:layout_width="0dp"
-                            android:layout_height="44dp"
-                            android:layout_marginEnd="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_button_secondary"
-                            android:text="默认解码实测"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13sp" />
-
-                        <Button
-                            android:id="@+id/btnStopH264"
-                            android:layout_width="wrap_content"
-                            android:layout_height="44dp"
-                            android:background="@drawable/bg_button_secondary"
-                            android:paddingHorizontal="12dp"
-                            android:text="停止"
-                            android:textColor="@color/accent_amber"
-                            android:textSize="13sp" />
-                    </LinearLayout>
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:lineSpacingExtra="2dp"
+                            android:textColor="#CBD5E1"
+                            android:textIsSelectable="true"
+                            android:textSize="11sp" />
+                    </ScrollView>
                 </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/touchProbeArea"
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="0.55"
-                    android:background="@drawable/bg_card"
-                    android:orientation="vertical"
-                    android:padding="12dp">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="触摸事件检测区（在此点击或滑动）"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvTouchProbeStatus"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:text="等待触摸输入..."
-                        android:textColor="@color/accent_teal"
-                        android:textSize="12sp" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="0.54"
-                android:orientation="vertical">
-
-                <HorizontalScrollView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:scrollbars="none">
-
-                    <LinearLayout
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal">
-
-                        <Button
-                            android:id="@+id/btnRunDetect"
-                            android:layout_width="wrap_content"
-                            android:layout_height="46dp"
-                            android:layout_marginEnd="6dp"
-                            android:background="@drawable/bg_button_primary"
-                            android:paddingHorizontal="12dp"
-                            android:text="重新检测"
-                            android:textColor="@color/on_accent"
-                            android:textSize="13sp" />
-
-                        <Button
-                            android:id="@+id/btnCopyReport"
-                            android:layout_width="wrap_content"
-                            android:layout_height="46dp"
-                            android:layout_marginEnd="6dp"
-                            android:background="@drawable/bg_button_secondary"
-                            android:paddingHorizontal="12dp"
-                            android:text="复制文本"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13sp" />
-
-                        <Button
-                            android:id="@+id/btnExportJsonApp"
-                            android:layout_width="wrap_content"
-                            android:layout_height="46dp"
-                            android:layout_marginEnd="6dp"
-                            android:background="@drawable/bg_button_secondary"
-                            android:paddingHorizontal="12dp"
-                            android:text="导出JSON"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13sp" />
-
-                        <Button
-                            android:id="@+id/btnExportTxtApp"
-                            android:layout_width="wrap_content"
-                            android:layout_height="46dp"
-                            android:layout_marginEnd="6dp"
-                            android:background="@drawable/bg_button_secondary"
-                            android:paddingHorizontal="12dp"
-                            android:text="导出TXT"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13sp" />
-
-                        <Button
-                            android:id="@+id/btnExportJsonSaf"
-                            android:layout_width="wrap_content"
-                            android:layout_height="46dp"
-                            android:layout_marginEnd="6dp"
-                            android:background="@drawable/bg_button_secondary"
-                            android:paddingHorizontal="12dp"
-                            android:text="另存JSON"
-                            android:textColor="@color/accent_teal"
-                            android:textSize="13sp" />
-
-                        <Button
-                            android:id="@+id/btnExportTxtSaf"
-                            android:layout_width="wrap_content"
-                            android:layout_height="46dp"
-                            android:layout_marginEnd="6dp"
-                            android:background="@drawable/bg_button_secondary"
-                            android:paddingHorizontal="12dp"
-                            android:text="另存TXT"
-                            android:textColor="@color/accent_teal"
-                            android:textSize="13sp" />
-
-                        <Button
-                            android:id="@+id/btnHuRequestWifiScanPerm"
-                            android:layout_width="wrap_content"
-                            android:layout_height="46dp"
-                            android:layout_marginEnd="6dp"
-                            android:background="@drawable/bg_button_secondary"
-                            android:paddingHorizontal="12dp"
-                            android:text="授权Wi-Fi扫描"
-                            android:textColor="@color/accent_amber"
-                            android:textSize="13sp" />
-
-                        <Button
-                            android:id="@+id/btnHuExportWifiJson"
-                            android:layout_width="wrap_content"
-                            android:layout_height="46dp"
-                            android:layout_marginEnd="6dp"
-                            android:background="@drawable/bg_button_secondary"
-                            android:paddingHorizontal="12dp"
-                            android:text="Wi-Fi JSON"
-                            android:textColor="@color/accent_teal"
-                            android:textSize="13sp" />
-
-                        <Button
-                            android:id="@+id/btnHuExportWifiTxt"
-                            android:layout_width="wrap_content"
-                            android:layout_height="46dp"
-                            android:background="@drawable/bg_button_secondary"
-                            android:paddingHorizontal="12dp"
-                            android:text="Wi-Fi TXT"
-                            android:textColor="@color/accent_teal"
-                            android:textSize="13sp" />
-                    </LinearLayout>
-                </HorizontalScrollView>
-
-                <TextView
-                    android:id="@+id/tvExportHint"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="支持复制到剪贴板、导出至应用专属目录或系统文件选择器"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-
-                <ScrollView
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_marginTop="6dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/bg_card"
-                    android:padding="12dp">
-
-                    <TextView
-                        android:id="@+id/tvDiagnosticsReport"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
-                        android:lineSpacingExtra="3dp"
-                        android:text="正在采集车机设备能力..."
-                        android:textColor="@color/text_primary"
-                        android:textIsSelectable="true"
-                        android:textSize="12sp" />
-                </ScrollView>
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- 4. 运行日志页 -->
-        <LinearLayout
-            android:id="@+id/panelLogs"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical"
-            android:visibility="gone">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnCopyLogs"
-                    android:layout_width="160dp"
-                    android:layout_height="50dp"
-                    android:layout_marginEnd="10dp"
-                    android:background="@drawable/bg_button_primary"
-                    android:text="复制运行日志"
-                    android:textColor="@color/on_accent"
-                    android:textSize="15sp" />
-
-                <Button
-                    android:id="@+id/btnHuExportLogsTxt"
-                    android:layout_width="170dp"
-                    android:layout_height="50dp"
-                    android:layout_marginEnd="10dp"
-                    android:background="@drawable/bg_button_secondary"
-                    android:text="导出连续日志TXT"
-                    android:textColor="@color/accent_teal"
-                    android:textSize="15sp" />
-
-                <Button
-                    android:id="@+id/btnClearLogs"
-                    android:layout_width="140dp"
-                    android:layout_height="50dp"
-                    android:background="@drawable/bg_button_secondary"
-                    android:text="清空日志"
-                    android:textColor="@color/accent_amber"
-                    android:textSize="15sp" />
-            </LinearLayout>
-
-            <ScrollView
-                android:id="@+id/scrollLogs"
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_marginTop="10dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_card"
-                android:padding="14dp">
-
-                <TextView
-                    android:id="@+id/tvLogContent"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:lineSpacingExtra="3dp"
-                    android:textColor="@color/text_primary"
-                    android:textIsSelectable="true"
-                    android:textSize="12sp" />
             </ScrollView>
         </LinearLayout>
-
-        <!-- 5. 基础设置页 -->
-        <ScrollView
-            android:id="@+id/panelSettings"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:visibility="gone">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_card"
-                android:orientation="vertical"
-                android:padding="20dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="车机端基础设置"
-                    android:textColor="@color/text_primary"
-                    android:textSize="20sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:text="显示主题（默认深色夜间模式，支持日间/夜间切换）"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="14sp" />
-
-                <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:orientation="horizontal">
-
-                    <Button
-                        android:id="@+id/btnThemeDark"
-                        android:layout_width="170dp"
-                        android:layout_height="48dp"
-                        android:layout_marginEnd="10dp"
-                        android:background="@drawable/bg_button_primary"
-                        android:text="深色夜间模式"
-                        android:textColor="@color/on_accent"
-                        android:textSize="14sp" />
-
-                    <Button
-                        android:id="@+id/btnThemeLight"
-                        android:layout_width="170dp"
-                        android:layout_height="48dp"
-                        android:background="@drawable/bg_button_secondary"
-                        android:text="高对比日间模式"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp" />
-                </LinearLayout>
-
-                <CheckBox
-                    android:id="@+id/cbKeepConnOnHome"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:checked="true"
-                    android:text="返回原厂桌面时保持后台无线通信（不抢占原厂桌面）"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:text="车机设备显示名称 / UDP 发现端口"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="14sp" />
-
-                <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:orientation="horizontal">
-
-                    <EditText
-                        android:id="@+id/etHeadunitName"
-                        android:layout_width="320dp"
-                        android:layout_height="48dp"
-                        android:layout_marginEnd="10dp"
-                        android:background="@drawable/bg_button_secondary"
-                        android:hint="例如：艾瑞泽8车机"
-                        android:inputType="text"
-                        android:paddingHorizontal="12dp"
-                        android:textColor="@color/text_primary"
-                        android:textColorHint="@color/text_secondary"
-                        android:textSize="15sp" />
-
-                    <EditText
-                        android:id="@+id/etHuDiscoveryPort"
-                        android:layout_width="120dp"
-                        android:layout_height="48dp"
-                        android:background="@drawable/bg_button_secondary"
-                        android:hint="18688"
-                        android:inputType="number"
-                        android:paddingHorizontal="12dp"
-                        android:text="18688"
-                        android:textColor="@color/text_primary"
-                        android:textSize="15sp" />
-                </LinearLayout>
-
-                <Button
-                    android:id="@+id/btnSaveSettings"
-                    android:layout_width="180dp"
-                    android:layout_height="48dp"
-                    android:layout_marginTop="14dp"
-                    android:background="@drawable/bg_button_primary"
-                    android:text="保存设置"
-                    android:textColor="@color/on_accent"
-                    android:textSize="15sp" />
-            </LinearLayout>
-        </ScrollView>
     </FrameLayout>
-</LinearLayout>
+</FrameLayout>

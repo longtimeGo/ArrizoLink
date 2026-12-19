@@ -72,9 +72,14 @@
 - **状态**：已确认（P00）
 - **应对**：工程通过 `local.properties` 指定 `sdk.dir=E\:\\Sdk`，Windows 实机调试命令统一使用 `E:\Sdk\platform-tools\adb.exe`。
 
-### 8. 第三方 APK 可能不在原厂 Launcher 桌面直接显示
-- **状态**：已知原厂特性
-- **应对**：开发测试期通过 `adb shell am start -n com.arrizolink.headunit/.MainActivity` 启动，不修改原厂 Launcher。
+### 8. 奇瑞原厂桌面 `M1EDVDLauncher` 白名单与悬浮窗设置页精简（已定位根因）
+- **状态**：✅ 2026-12-19 实机只读分析证实（永久原厂系统特性，严禁修改原厂桌面或冒充白名单包名）
+- **现象与根因**：
+  1. `/system/priv-app/M1EDVDLauncher` 内部通过 `com.chery.appmenu.WhiteList` 固定仅展示 9 个原厂图标（`LAU.AppMenuActivity: tempAppList.size=9`），任何普通第三方 APK（含 `ArrizoLink`、百度 CarLife、亿连）均不会自动出现在奇瑞桌面。
+  2. 原厂系统以 `com.chery.settings` 替代了 AOSP 设置并精简了 `ACTION_MANAGE_OVERLAY_PERMISSION` 页面（`resolve-activity` 返回 `No activity found`）。
+- **合规应对**：
+  - `ArrizoLink` 车机端已实现标准 `BOOT_COMPLETED` 前台待命服务（`CarLifeEntryService`）、热点后台自动直连与标准 `SYSTEM_ALERT_WINDOW` 边缘可拖动悬浮入口（`● 互联` / `● 互联中`）；
+  - 未获悬浮窗权限时不崩溃、不静默绕过；经车主本人明确确认后，可在连车 ADB 时一次性通过标准 `adb shell appops set com.arrizolink.headunit SYSTEM_ALERT_WINDOW allow` 授权（Android 10 下重启持久生效）。
 
 ---
 

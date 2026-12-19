@@ -1,0 +1,986 @@
+Wi-Fi is enabled
+Verbose logging is off
+Stay-awake conditions: 0
+mInIdleMode false
+mScanPending false
+WifiController:
+ total records=5
+ rec[0]: time=12-23 16:55:34.026 processed=StaDisabledState org=StaDisabledState dest=<null> what=155656(0x26008)
+ rec[1]: time=12-23 16:55:34.532 processed=StaDisabledState org=StaDisabledState dest=<null> what=155659(0x2600b)
+ rec[2]: time=12-23 16:55:34.532 processed=StaDisabledState org=StaDisabledState dest=StaEnabledState what=155656(0x26008)
+ rec[3]: time=12-23 16:55:37.594 processed=DefaultState org=StaEnabledState dest=<null> what=155655(0x26007)
+ rec[4]: time=12-23 16:55:41.764 processed=DefaultState org=StaEnabledState dest=<null> what=155658(0x2600a)
+curState=StaEnabledState
+mPersistWifiState 1
+mAirplaneModeOn false
+mTxPkts 0
+mRxPkts 0
+mDataActivity 0
+mRegisteredCallbacks 0
+
+Locks held:
+Locks acquired: 0 full high perf, 0 full low latency
+Locks released: 0 full high perf, 0 full low latency
+
+Locks held:
+
+mMulticastEnabled 0
+mMulticastDisabled 0
+Multicast Locks held:
+
+Dump of WifiActiveModeWarden
+Current wifi mode: ClientModeActiveState
+NumActiveModeManagers: 2
+--Dump of SoftApManager--
+current StateMachine mode: StartedState
+mApInterfaceName: wlan1
+mIfaceIsUp: true
+mMode: 1
+mCountryCode: CN
+mApConfig.SSID: 艾瑞泽8-000001
+mApConfig.apBand: 1
+mApConfig.hiddenSSID: false
+mNumAssociatedStations: 0
+mTimeoutEnabled: false
+mReportedFrequency: 5765
+mReportedBandwidth: 3
+mStartTimestamp: 25443
+--Dump of ClientModeManager--
+current StateMachine mode: StartedState
+mClientInterfaceName: wlan0
+mIfaceIsUp: true
+
+WifiClientModeImpl:
+ total records=19
+ rec[0]: time=12-23 16:55:33.832 processed=DefaultState org=DefaultState dest=<null> what=CMD_INITIALIZE screen=on uid=1000 0 0
+ rec[1]: time=12-23 16:55:34.150 processed=DefaultState org=DefaultState dest=<null> what=CMD_GET_SUPPORTED_FEATURES screen=on uid=1000 0 0
+ rec[2]: time=12-23 16:55:35.995 processed=DefaultState org=DefaultState dest=DisconnectedState what=CMD_SET_OPERATIONAL_MODE screen=on 0 0
+ rec[3]: time=12-23 16:55:36.962 processed=DefaultState org=DisconnectedState dest=<null> what=CMD_GET_SUPPORTED_FEATURES screen=on uid=1000 0 0
+ rec[4]: time=12-23 16:55:36.966 processed=DefaultState org=DisconnectedState dest=<null> what=CMD_USER_UNLOCK screen=on 0 0
+ rec[5]: time=12-23 16:55:36.966 processed=ConnectModeState org=DisconnectedState dest=<null> what=CMD_SET_HIGH_PERF_MODE screen=on 0 0
+ rec[6]: time=12-23 16:55:37.293 processed=DefaultState org=DisconnectedState dest=<null> what=CMD_BOOT_COMPLETED screen=on 0 0
+ rec[7]: time=12-23 16:55:37.293 processed=DefaultState org=DisconnectedState dest=<null> what=CMD_GET_SUPPORTED_FEATURES screen=on uid=1000 0 0
+ rec[8]: time=12-23 16:55:37.294 processed=DefaultState org=DisconnectedState dest=<null> what=CMD_CHANNEL_HALF_CONNECTED screen=on 0 0
+ rec[9]: time=12-23 16:55:37.314 processed=DefaultState org=DisconnectedState dest=<null> what=CMD_GET_CONFIGURED_NETWORKS screen=on uid=1000 1000 1010 num=3
+ rec[10]: time=12-23 16:55:37.363 processed=ConnectModeState org=DisconnectedState dest=<null> what=CMD_GET_LINK_LAYER_STATS screen=on uid=1000 0 0
+ rec[11]: time=12-23 16:55:37.391 processed=DefaultState org=DisconnectedState dest=<null> what=CMD_GET_SUPPORTED_FEATURES screen=on uid=1000 0 0
+ rec[12]: time=12-23 16:55:37.392 processed=DefaultState org=DisconnectedState dest=<null> what=CMD_GET_SUPPORTED_FEATURES screen=on uid=1000 0 0
+ rec[13]: time=12-23 16:55:37.399 processed=ConnectModeState org=DisconnectedState dest=<null> what=CMD_GET_LINK_LAYER_STATS screen=on uid=1000 0 0
+ rec[14]: time=12-18 23:23:49.900 processed=ConnectModeState org=DisconnectedState dest=<null> what=CMD_BLUETOOTH_ADAPTER_STATE_CHANGE screen=on 1 0
+ rec[15]: time=12-18 23:23:50.467 processed=ConnectModeState org=DisconnectedState dest=<null> what=CMD_BLUETOOTH_ADAPTER_STATE_CHANGE screen=on 2 0
+ rec[16]: time=12-18 23:23:52.383 processed=DefaultState org=DisconnectedState dest=<null> what=CMD_GET_SUPPORTED_FEATURES screen=on uid=1000 0 0
+ rec[17]: time=12-18 23:23:52.485 processed=DefaultState org=DisconnectedState dest=<null> what=CMD_GET_SUPPORTED_FEATURES screen=on uid=1000 0 0
+ rec[18]: time=12-18 23:29:52.215 processed=DefaultState org=DisconnectedState dest=<null> what=CMD_ONESHOT_RSSI_POLL screen=on 0 0 <unknown ssid> rssi=-127 f=-1 sc=0 link=-1 tx=0.0, 0.0, 0.0  rx=0.0 bcn=0 [on:116 tx:0 rx:0 period:-1983504810] from screen [on:116 period:-1983504810] score=0
+curState=DisconnectedState
+SupplicantStateTracker:
+ total records=1
+ rec[0]: time=12-23 16:55:37.293 processed=DefaultState org=UninitializedState dest=UninitializedState what=131183(0x2006f)
+curState=UninitializedState
+mAuthFailureInSupplicantBroadcast false
+mAuthFailureReason 0
+mNetworksDisabledDuringConnect false
+
+mLinkProperties {LinkAddresses: [ ] DnsAddresses: [ ] Domains: null MTU: 0 Routes: [ ]}
+mWifiInfo SSID: <unknown ssid>, BSSID: <none>, MAC: ec:a7:ad:5a:12:c8, Supplicant state: DISCONNECTED, RSSI: -127, Link speed: -1Mbps, Tx Link speed: -1Mbps, Rx Link speed: -1Mbps, Frequency: -1MHz, Net ID: -1, Metered hint: false, score: 0
+mDhcpResults null
+mNetworkInfo [type: WIFI[], state: DISCONNECTED/DISCONNECTED, reason: (unspecified), extra: (none), failover: false, available: true, roaming: false]
+mLastSignalLevel -1
+mLastBssid null
+mLastNetworkId -1
+mOperationalMode 1
+mUserWantsSuspendOpt true
+mSuspendOptNeedsDisabled 4
+mRevertCountryCodeOnCellularLoss: false
+mDefaultCountryCode: CN
+mDriverCountryCode: CN
+mTelephonyCountryCode: null
+mTelephonyCountryTimestamp: null
+mDriverCountryTimestamp: 12-23 16:55:36.746
+mReadyTimestamp: 12-23 16:55:36.746
+mReady: true
+{WifiNetworkFactory - mSerialNumber=2, ScoreFilter=60, Filter=[ Transports: WIFI Capabilities: NOT_METERED&INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&NOT_ROAMING&NOT_CONGESTED LinkUpBandwidth>=1048576Kbps LinkDnBandwidth>=1048576Kbps Specifier: <android.net.MatchAllNetworkSpecifier@0>], requests=5, refCount=0}
+  {NetworkRequest [ REQUEST id=1, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN] ], score=0, requested=true}
+  {NetworkRequest [ BACKGROUND_REQUEST id=2, [ Transports: CELLULAR Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN] ], score=0, requested=false}
+  {NetworkRequest [ REQUEST id=6, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN] ], score=0, requested=true}
+  {NetworkRequest [ TRACK_DEFAULT id=9, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED Uid: 1000] ], score=0, requested=true}
+  {NetworkRequest [ REQUEST id=15, legacyType=5, [ Transports: CELLULAR Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN] ], score=0, requested=false}
+WifiNetworkFactory: mGenericConnectionReqCount 3
+WifiNetworkFactory: mActiveSpecificNetworkRequest null
+WifiNetworkFactory: mUserApprovedAccessPointMap {}
+{UntrustedWifiNetworkFactory - mSerialNumber=3, ScoreFilter=2147483647, Filter=[ Transports: WIFI Capabilities: NOT_METERED&INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&NOT_ROAMING&NOT_CONGESTED LinkUpBandwidth>=1048576Kbps LinkDnBandwidth>=1048576Kbps Specifier: <android.net.MatchAllNetworkSpecifier@0>], requests=5, refCount=0}
+  {NetworkRequest [ REQUEST id=1, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN] ], score=0, requested=true}
+  {NetworkRequest [ BACKGROUND_REQUEST id=2, [ Transports: CELLULAR Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN] ], score=0, requested=false}
+  {NetworkRequest [ REQUEST id=6, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN] ], score=0, requested=true}
+  {NetworkRequest [ TRACK_DEFAULT id=9, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED Uid: 1000] ], score=0, requested=true}
+  {NetworkRequest [ REQUEST id=15, legacyType=5, [ Transports: CELLULAR Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN] ], score=0, requested=false}
+UntrustedWifiNetworkFactory: mConnectionReqCount 0
+Wlan Wake Reasons:null
+
+Dump of WifiConfigManager
+WifiConfigManager - Log Begin ----
+2024-12-23T16:55:37.280 - clearInternalData: Clearing all internal data
+WifiConfigManager - Log End ----
+WifiConfigManager - Configured networks Begin ----
+ID: 0 SSID: "test1" PROVIDER-NAME: null BSSID: null FQDN: null PRIO: 0 HIDDEN: true PMF: false
+ NetworkSelectionStatus NETWORK_SELECTION_ENABLED
+ hasEverConnected: true
+ numAssociation 3
+ creation time=09-13 21:39:05.116
+ validatedInternetAccess trusted
+ macRandomizationSetting: 0
+ mRandomizedMacAddress: 8a:45:2c:31:53:89
+ KeyMgmt: NONE Protocols: WPA RSN
+ AuthAlgorithms: OPEN
+ PairwiseCiphers: TKIP CCMP
+ GroupCiphers: TKIP CCMP
+ GroupMgmtCiphers:
+ SuiteBCiphers:
+ PSK/SAE: 
+Enterprise config:
+IP config:
+IP assignment: DHCP
+Proxy settings: NONE
+ cuid=1000 cname=android.uid.system:1000 luid=1000 lname=android.uid.system:1000 lcuid=1000 userApproved=USER_UNSPECIFIED noInternetAccessExpected=false 
+recentFailure: Association Rejection code: 0
+
+ID: 1 SSID: "Jie的iPhone" PROVIDER-NAME: null BSSID: null FQDN: null PRIO: 0 HIDDEN: true PMF: false
+ NetworkSelectionStatus NETWORK_SELECTION_ENABLED
+ hasEverConnected: true
+ numAssociation 15
+ creation time=03-06 08:35:31.698
+ validatedInternetAccess trusted
+ macRandomizationSetting: 1
+ mRandomizedMacAddress: 82:39:b3:4d:1e:17
+ KeyMgmt: WPA_PSK Protocols: WPA RSN
+ AuthAlgorithms: OPEN
+ PairwiseCiphers: TKIP CCMP
+ GroupCiphers: TKIP CCMP
+ GroupMgmtCiphers:
+ SuiteBCiphers:
+ PSK/SAE: *
+Enterprise config:
+IP config:
+IP assignment: DHCP
+Proxy settings: NONE
+ cuid=1000 cname=android.uid.system:1000 luid=1000 lname=android.uid.system:1000 lcuid=1000 userApproved=USER_UNSPECIFIED noInternetAccessExpected=false 
+recentFailure: Association Rejection code: 0
+
+ID: 2 SSID: "iQOO Z11 Turbo" PROVIDER-NAME: null BSSID: null FQDN: null PRIO: 0 HIDDEN: true PMF: false
+ NetworkSelectionStatus NETWORK_SELECTION_ENABLED
+ hasEverConnected: true
+ numAssociation 9
+ creation time=12-15 21:43:26.386
+ validatedInternetAccess trusted
+ macRandomizationSetting: 1
+ mRandomizedMacAddress: 12:36:e8:34:ee:e8
+ KeyMgmt: WPA_PSK Protocols: WPA RSN
+ AuthAlgorithms: OPEN
+ PairwiseCiphers: TKIP CCMP
+ GroupCiphers: TKIP CCMP
+ GroupMgmtCiphers:
+ SuiteBCiphers:
+ PSK/SAE: *
+Enterprise config:
+IP config:
+IP assignment: DHCP
+Proxy settings: NONE
+ cuid=1000 cname=android.uid.system:1000 luid=1000 lname=android.uid.system:1000 lcuid=1000 userApproved=USER_UNSPECIFIED noInternetAccessExpected=false 
+recentFailure: Association Rejection code: 0
+
+WifiConfigManager - Configured networks End ----
+WifiConfigManager - Next network ID to be allocated 3
+WifiConfigManager - Last selected network ID -1
+WifiConfigManager - PNO scan frequency culling enabled = true
+WifiConfigManager - PNO scan recency sorting enabled = true
+Dump of WifiConfigStore
+WifiConfigStore - Store Data Begin ----
+StoreData => Name: NetworkList, File Id: 0, File Name: WifiConfigStore.xml
+StoreData => Name: NetworkList, File Id: 1, File Name: WifiConfigStore.xml
+StoreData => Name: DeletedEphemeralSSIDList, File Id: 1, File Name: WifiConfigStore.xml
+StoreData => Name: MacAddressMap, File Id: 0, File Name: WifiConfigStore.xml
+StoreData => Name: NetworkSuggestionMap, File Id: 2, File Name: WifiConfigStoreNetworkSuggestions.xml
+StoreData => Name: PasspointConfigData, File Id: 1, File Name: WifiConfigStore.xml
+StoreData => Name: PasspointConfigData, File Id: 0, File Name: WifiConfigStore.xml
+StoreData => Name: OpenNetworkNotifierBlacklistConfigData, File Id: 1, File Name: WifiConfigStore.xml
+StoreData => Name: CarrierNetworkNotifierBlacklistConfigData, File Id: 1, File Name: WifiConfigStore.xml
+StoreData => Name: NetworkRequestMap, File Id: 1, File Name: WifiConfigStore.xml
+StoreData => Name: WakeupConfigStoreData, File Id: 1, File Name: WifiConfigStore.xml
+WifiConfigStore - Store Data End ----
+
+Dump of PasspointManager
+PasspointManager - Providers Begin ---
+PasspointManager - Providers End ---
+PasspointManager - Next provider ID to be assigned 0
+Last sweep 0:01:12.113 ago.
+
+Chipset information :-----------------------------------------------
+FW Version is: Firmware: wl0: Jul 12 2022 01:48:33 version 13.35.282 (0cef57e CY) FWID 01-2b35c55c 
+  Chip: 4355 Rev d Pkg 2
+Driver Version is: Dongle Host Driver, version 100.10.80 (b285849_1)
+Compiled in drivers/net/wireless/broadcom/bcmdhd on Dec 23 2024 at 17:35:39
+Supported Feature set: -1
+--------------------------------------------------------------------
+Bug dump 0
+system time = 12-18 23:29:52.256
+kernel time = 393.600
+reason = 7
+kernel log: 
+<7>[   85.663624] adv7180_read 0x10
+<7>[   88.824458] adv7180_read 0x10
+<7>[   91.986092] adv7180_read 0x10
+<7>[   95.156963] adv7180_read 0x10
+<7>[   98.314702] adv7180_read 0x10
+<7>[  101.481656] adv7180_read 0x10
+<7>[  104.660425] adv7180_read 0x10
+<7>[  107.833297] adv7180_read 0x10
+<7>[  111.001577] adv7180_read 0x10
+<7>[  114.170427] adv7180_read 0x10
+<6>[  114.838179] dwc3 31220000.dwc3: event->type = 1
+<6>[  114.888213] dwc3 31220000.dwc3: event->type = 2
+<6>[  114.922051] android_work: sent uevent USB_STATE=CONNECTED
+<6>[  114.966551] configfs-gadget gadget: high-speed config #1: b
+<6>[  114.967027] android_work: sent uevent USB_STATE=CONFIGURED
+<7>[  117.335405] adv7180_read 0x10
+<7>[  120.502387] adv7180_read 0x10
+<7>[  123.669634] adv7180_read 0x10
+<7>[  126.846432] adv7180_read 0x10
+<7>[  130.007828] adv7180_read 0x10
+<7>[  133.180854] adv7180_read 0x10
+<7>[  136.346657] adv7180_read 0x10
+<7>[  139.518612] adv7180_read 0x10
+<7>[  142.688945] adv7180_read 0x10
+<7>[  145.846348] adv7180_read 0x10
+<7>[  149.011396] adv7180_read 0x10
+<7>[  152.179779] adv7180_read 0x10
+<7>[  155.346088] adv7180_read 0x10
+<7>[  158.511508] adv7180_read 0x10
+<4>[  159.749664] WLC_IOCTL: cmd: 49, val: 0, len: 4, set: 1
+<6>[  159.749709] CFG80211-INFO) wl_scan_prep : n_channels:18 n_ssids:4
+<6>[  159.749738] CFG80211-INFO) wl_scan_prep : scan_prep done. n_channels:18 n_ssids:4
+<4>[  159.750695] WLC_SET_VAR: cmd: 263, msg: escan val: 0x1, len: 258, set: 1, txn-id: 66
+<6>[  159.750726] CFG80211-INFO) wl_run_escan : LEGACY_SCAN sync ID: 3, bssidx: 0
+<4>[  161.397406] MACEVENT: WLC_E_ESCAN_RESULT 69, status 0 sync-id 3
+<6>[  161.397457] CFG80211-INFO) wl_cfg80211_event : Enqueing escan completion (0). WQ state:0x1 
+<6>[  161.398895] CFG80211-INFO) wl_print_event_data : event_type (69), ifidx: 0 bssidx: 0 scan_type:0
+<6>[  161.398946] CFG80211-INFO) wl_escan_handler : ESCAN COMPLETED
+<6>[  161.399526] CFG80211-INFO) wl_notify_escan_complete : [wlan0] Report scan done.
+<7>[  161.671592] adv7180_read 0x10
+<7>[  164.850129] adv7180_read 0x10
+<7>[  168.007670] adv7180_read 0x10
+<7>[  171.167962] adv7180_read 0x10
+<7>[  174.353107] adv7180_read 0x10
+<7>[  177.522733] adv7180_read 0x10
+<7>[  180.688540] adv7180_read 0x10
+<7>[  183.861696] adv7180_read 0x10
+<7>[  187.019641] adv7180_read 0x10
+<7>[  190.187008] adv7180_read 0x10
+<7>[  193.365192] adv7180_read 0x10
+<7>[  196.524639] adv7180_read 0x10
+<7>[  199.691052] adv7180_read 0x10
+<7>[  202.852129] adv7180_read 0x10
+<7>[  206.019869] adv7180_read 0x10
+<7>[  209.180701] adv7180_read 0x10
+<7>[  212.351624] adv7180_read 0x10
+<7>[  215.521586] adv7180_read 0x10
+<7>[  218.689422] adv7180_read 0x10
+<7>[  221.863342] adv7180_read 0x10
+<7>[  225.027137] adv7180_read 0x10
+<7>[  228.188672] adv7180_read 0x10
+<7>[  231.351922] adv7180_read 0x10
+<7>[  234.518968] adv7180_read 0x10
+<7>[  237.694441] adv7180_read 0x10
+<7>[  240.852553] adv7180_read 0x10
+<7>[  244.021224] adv7180_read 0x10
+<7>[  247.186549] adv7180_read 0x10
+<7>[  250.348085] adv7180_read 0x10
+<7>[  253.509134] adv7180_read 0x10
+<7>[  256.667202] adv7180_read 0x10
+<7>[  259.824842] adv7180_read 0x10
+<7>[  262.993996] adv7180_read 0x10
+<7>[  266.163885] adv7180_read 0x10
+<7>[  269.333450] adv7180_read 0x10
+<7>[  272.492085] adv7180_read 0x10
+<7>[  275.661157] adv7180_read 0x10
+<7>[  278.840685] adv7180_read 0x10
+<7>[  282.000994] adv7180_read 0x10
+<7>[  285.171979] adv7180_read 0x10
+<7>[  288.335093] adv7180_read 0x10
+<7>[  291.509052] adv7180_read 0x10
+<7>[  294.679331] adv7180_read 0x10
+<7>[  297.840208] adv7180_read 0x10
+<7>[  300.997733] adv7180_read 0x10
+<7>[  304.169345] adv7180_read 0x10
+<7>[  307.338529] adv7180_read 0x10
+<7>[  310.496760] adv7180_read 0x10
+<7>[  313.665681] adv7180_read 0x10
+<7>[  316.844135] adv7180_read 0x10
+<4>[  319.750856] WLC_IOCTL: cmd: 49, val: 0, len: 4, set: 1
+<6>[  319.750903] CFG80211-INFO) wl_scan_prep : n_channels:18 n_ssids:4
+<6>[  319.750931] CFG80211-INFO) wl_scan_prep : scan_prep done. n_channels:18 n_ssids:4
+<4>[  319.756623] WLC_SET_VAR: cmd: 263, msg: escan val: 0x1, len: 258, set: 1, txn-id: 68
+<6>[  319.756664] CFG80211-INFO) wl_run_escan : LEGACY_SCAN sync ID: 4, bssidx: 0
+<7>[  320.014396] adv7180_read 0x10
+<4>[  320.880933] MACEVENT: WLC_E_IND_DOS_STATUS
+<6>[  320.881012] CFG80211-INFO) wl_notify_dos_status : DOS_STATUS_IND_EVENT_DETECTED
+<6>[  320.881037] CFG80211-INFO) wl_notify_dos_status : STATE_UNKNOWN
+<4>[  321.446266] MACEVENT: WLC_E_ESCAN_RESULT 69, status 0 sync-id 4
+<6>[  321.446317] CFG80211-INFO) wl_cfg80211_event : Enqueing escan completion (0). WQ state:0x2 
+<6>[  321.446333] CFG80211-INFO) wl_print_event_data : event_type (69), ifidx: 0 bssidx: 0 scan_type:0
+<6>[  321.446378] CFG80211-INFO) wl_escan_handler : ESCAN COMPLETED
+<6>[  321.446960] CFG80211-INFO) wl_notify_escan_complete : [wlan0] Report scan done.
+<7>[  323.171816] adv7180_read 0x10
+<7>[  326.340251] adv7180_read 0x10
+<7>[  329.515050] adv7180_read 0x10
+<7>[  332.673181] adv7180_read 0x10
+<7>[  335.834840] adv7180_read 0x10
+<7>[  338.999983] adv7180_read 0x10
+<7>[  342.163458] adv7180_read 0x10
+<7>[  345.326938] adv7180_read 0x10
+<7>[  348.484540] adv7180_read 0x10
+<7>[  351.650736] adv7180_read 0x10
+<7>[  354.823608] adv7180_read 0x10
+<7>[  357.991142] adv7180_read 0x10
+<7>[  361.157303] adv7180_read 0x10
+<7>[  364.320412] adv7180_read 0x10
+<7>[  367.487943] adv7180_read 0x10
+<7>[  370.658760] adv7180_read 0x10
+<7>[  373.831983] adv7180_read 0x10
+<7>[  376.993724] adv7180_read 0x10
+<7>[  380.165743] adv7180_read 0x10
+<7>[  383.323697] adv7180_read 0x10
+<7>[  386.492762] adv7180_read 0x10
+<7>[  389.658117] adv7180_read 0x10
+<7>[  392.831549] adv7180_read 0x10
+<31>[  393.669590] logd: logdr: UID=1000 GID=1000 PID=4210 n tail=127 logMask=19 pid=0 start=0ns timeout=0ns
+
+system log: 
+--------- beginning of main
+12-18 23:29:48.590  2405  3075 E tbox_service_socketclient: sendMsg,g_Device is NULL
+12-18 23:29:49.190  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0213
+12-18 23:29:49.190  2388  2773 V u-blox  : CProtocolUBX::processMessage: Processing RXM_SFRBX message...
+12-18 23:29:49.292  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0215
+12-18 23:29:49.292  2388  2773 V u-blox  : CProtocolUBX::processMessage: Processing RXM_RAWX message...
+12-18 23:29:49.305  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0107
+12-18 23:29:49.305  2388  2773 V u-blox  : : Processing NAV_PVT message...
+12-18 23:29:49.351  2388  2773 V u-blox  : ubx_thread: MSG UNKNOWN RX (size 20)
+12-18 23:29:49.383  2532  2611 I GnssLocationProvider: reportLocation hasLatLong=false;location=Location[gps 0.000000,0.000000 hAcc=??? et=+6m30s726ms vAcc=3750001 sAcc=20 bAcc=180]
+12-18 23:29:49.385  2532  2577 W LocationManagerService: Dropping incomplete location: Location[gps 0.000000,0.000000 hAcc=??? et=+6m30s726ms vAcc=3750001 sAcc=20 bAcc=180 {Bundle[{satellites=0, maxCn0=0, meanCn0=0}]}]
+12-18 23:29:49.389  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0135
+12-18 23:29:49.389  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0103
+12-18 23:29:49.389  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0122
+12-18 23:29:49.389  2388  2773 V u-blox  : CProtocolUBX::processMessage: Processing templated message...
+12-18 23:29:49.466  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0a09
+12-18 23:29:49.562  2333  2341 I IPCLSERVICE: dbus msg com.yfve.ivi.vehicle.respond: 0x06 0x03 0x01 0x00 0x40 0x20 0x26 0x12 0x18 0x23 0x29 0x50 
+12-18 23:29:49.580  2814  2814 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:49.580  2814  2814 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232950
+12-18 23:29:49.583  2851  2851 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:49.583  2851  2851 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232950
+12-18 23:29:49.583  3046  3046 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:49.584  3046  3046 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232950
+12-18 23:29:49.584  3479  3479 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:49.584  3479  3479 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232950
+12-18 23:29:49.585  3046  3450 D SET.GPSTimeUtils: icmTime  20261218232950
+12-18 23:29:49.586  3058  3058 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:49.586  3058  3058 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232950
+12-18 23:29:49.587  3032  3032 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:49.587  3032  3032 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232950
+12-18 23:29:49.591  2405  3075 E tbox_service_socketclient: sendMsg,g_Device is NULL
+12-18 23:29:49.752  2383  2407 I YFVehicle_Power: RecMsgFromService,289435663
+12-18 23:29:49.752  2383  2407 I YFVehicle_v2_0:  SendMessageToPowerVehicle,1,3
+12-18 23:29:49.753  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.power.request: 0x01 0x03 0x02 0x01 
+12-18 23:29:49.793  2410  2636 I mDNSResponder: Default: current IPv4Available is 1,IPv6Available is 1
+12-18 23:29:49.793  2410  2636 I mDNSResponder: Default: mDNSPlatformSendUDP: dst->type 4
+12-18 23:29:49.793  2410  2636 I mDNSResponder: Default: mDNSSendDNSMessage ret is 0
+12-18 23:29:49.793  2410  2636 I mDNSResponder: Default: mDNSPlatformSendUDP: dst->type 6
+12-18 23:29:49.794  2410  2636 I mDNSResponder: Default: fdsize:18
+12-18 23:29:49.794  2410  2636 I chatty  : uid=0(root) CarPlayCommServ identical 2 lines
+12-18 23:29:49.893  2410  2636 I mDNSResponder: Default: fdsize:18
+12-18 23:29:49.959  3479  4204 I AndroidAutoClient: bindProxyService
+12-18 23:29:49.960  3479  4205 D AndroidAutoClient: bind androidauto ui java service
+--------- beginning of system
+12-18 23:29:49.960  3479  4205 W ContextImpl: Calling a method in the system process without a qualified user: android.app.ContextImpl.bindService:1649 android.content.ContextWrapper.bindService:705 com.yfve.t19c.projection.androidauto.proxy.AndroidAutoClient$3.run:408 <bottom of call stack> <bottom of call stack> 
+12-18 23:29:49.961  2532  2551 W ActivityManager: Unable to start service Intent { act=com.yfve.t19c.projection.androidauto.uiproxy.uiproxyservice pkg=vendor.yfvet.projection.androidauto } U=0: not found
+12-18 23:29:50.291  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0215
+12-18 23:29:50.291  2388  2773 V u-blox  : CProtocolUBX::processMessage: Processing RXM_RAWX message...
+12-18 23:29:50.305  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0107
+12-18 23:29:50.306  2388  2773 V u-blox  : : Processing NAV_PVT message...
+12-18 23:29:50.351  2388  2773 V u-blox  : ubx_thread: MSG UNKNOWN RX (size 20)
+12-18 23:29:50.382  2532  2611 I GnssLocationProvider: reportLocation hasLatLong=false;location=Location[gps 0.000000,0.000000 hAcc=??? et=+6m31s725ms vAcc=3750001 sAcc=20 bAcc=180]
+12-18 23:29:50.384  2532  2577 W LocationManagerService: Dropping incomplete location: Location[gps 0.000000,0.000000 hAcc=??? et=+6m31s725ms vAcc=3750001 sAcc=20 bAcc=180 {Bundle[{satellites=0, maxCn0=0, meanCn0=0}]}]
+12-18 23:29:50.388  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0135
+12-18 23:29:50.389  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0103
+12-18 23:29:50.390  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0122
+12-18 23:29:50.390  2388  2773 V u-blox  : CProtocolUBX::processMessage: Processing templated message...
+12-18 23:29:50.467  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0a09
+12-18 23:29:50.537  2333  2341 I IPCLSERVICE: dbus msg com.yfve.ivi.vehicle.respond: 0x06 0x03 0x01 0x00 0x40 0x20 0x26 0x12 0x18 0x23 0x29 0x51 
+12-18 23:29:50.553  2814  2814 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:50.553  2814  2814 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232951
+12-18 23:29:50.555  3046  3046 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:50.555  3046  3046 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232951
+12-18 23:29:50.556  3046  3450 D SET.GPSTimeUtils: icmTime  20261218232951
+12-18 23:29:50.560  2851  2851 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:50.560  2851  2851 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232951
+12-18 23:29:50.560  3479  3479 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:50.560  3479  3479 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232951
+12-18 23:29:50.561  3058  3058 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:50.561  3058  3058 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232951
+12-18 23:29:50.565  3032  3032 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:50.565  3032  3032 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232951
+12-18 23:29:50.592  2405  3075 E tbox_service_socketclient: sendMsg,g_Device is NULL
+12-18 23:29:50.716  3639  3805 D PushProxyService: connectPushService
+12-18 23:29:50.716  3639  3805 W ContextImpl: Calling a method in the system process without a qualified user: android.app.ContextImpl.bindService:1649 android.content.ContextWrapper.bindService:705 com.lion.os.push.service.PushProxyService.connectPushService:125 com.lion.os.push.service.PushProxyService.access$400:29 com.lion.os.push.service.PushProxyService$3.run:113 
+12-18 23:29:50.717  2532  2551 W ActivityManager: Unable to start service Intent { act=com.lion.os.service.PushReceiveService.bind pkg=com.lion.os.service } U=0: not found
+12-18 23:29:51.292  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0215
+12-18 23:29:51.292  2388  2773 V u-blox  : CProtocolUBX::processMessage: Processing RXM_RAWX message...
+12-18 23:29:51.307  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0107
+12-18 23:29:51.307  2388  2773 V u-blox  : : Processing NAV_PVT message...
+12-18 23:29:51.353  2388  2773 V u-blox  : ubx_thread: MSG UNKNOWN RX (size 20)
+12-18 23:29:51.379  2532  2611 I GnssLocationProvider: reportLocation hasLatLong=false;location=Location[gps 0.000000,0.000000 hAcc=??? et=+6m32s722ms vAcc=3750001 sAcc=20 bAcc=180]
+12-18 23:29:51.384  2532  2577 W LocationManagerService: Dropping incomplete location: Location[gps 0.000000,0.000000 hAcc=??? et=+6m32s722ms vAcc=3750001 sAcc=20 bAcc=180 {Bundle[{satellites=0, maxCn0=0, meanCn0=0}]}]
+12-18 23:29:51.396  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0135
+12-18 23:29:51.396  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0103
+12-18 23:29:51.396  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0122
+12-18 23:29:51.396  2388  2773 V u-blox  : CProtocolUBX::processMessage: Processing templated message...
+12-18 23:29:51.461  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0a09
+12-18 23:29:51.484  2334  2334 I /vendor/bin/yfve_diag: [tbox_diag] node(/sys/bus/usb/devices/1-1.2/idVendor) not exist, tbox is not connected
+12-18 23:29:51.487  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x00 0x00 
+12-18 23:29:51.487  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x01 0x00 
+12-18 23:29:51.493  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x02 0x00 
+12-18 23:29:51.493  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x03 0x00 
+12-18 23:29:51.493  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x04 0x00 
+12-18 23:29:51.494  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x05 0x00 
+12-18 23:29:51.494  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x06 0x00 
+12-18 23:29:51.494  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x07 0x00 
+12-18 23:29:51.499  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x08 0x00 
+12-18 23:29:51.499  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x09 0x00 
+12-18 23:29:51.499  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x0A 0x00 
+12-18 23:29:51.500  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x0C 0x01 
+12-18 23:29:51.500  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x0D 0x00 
+12-18 23:29:51.501  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x12 0x00 
+12-18 23:29:51.501  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x13 0x00 
+12-18 23:29:51.502  2333  2340 I IPCLSERVICE: dbus msg com.yfve.ivi.diag.request: 0x07 0x04 0x00 0x14 0x00 
+12-18 23:29:51.547  2333  2341 I IPCLSERVICE: dbus msg com.yfve.ivi.vehicle.respond: 0x06 0x03 0x01 0x00 0x40 0x20 0x26 0x12 0x18 0x23 0x29 0x52 
+12-18 23:29:51.564  2814  2814 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:51.564  2814  2814 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232952
+12-18 23:29:51.565  2851  2851 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:51.565  2851  2851 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232952
+12-18 23:29:51.566  3046  3046 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:51.566  3046  3046 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232952
+12-18 23:29:51.566  3479  3479 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:51.566  3479  3479 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232952
+12-18 23:29:51.567  3058  3058 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:51.567  3058  3058 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232952
+12-18 23:29:51.567  3046  3450 D SET.GPSTimeUtils: icmTime  20261218232952
+12-18 23:29:51.568  3032  3032 I CAR.CarBasicClient: onChangeEvent: app receive call back: IPC_TIME
+12-18 23:29:51.568  3032  3032 I CarPropertyManager: PropID,area,value:IPC_TIME_16777216_20261218232952
+12-18 23:29:51.593  2405  3075 E tbox_service_socketclient: sendMsg,g_Device is NULL
+12-18 23:29:51.962  3479  4205 I AndroidAutoClient: bindProxyService
+12-18 23:29:51.964  3479  4206 D AndroidAutoClient: bind androidauto ui java service
+12-18 23:29:51.965  3479  4206 W ContextImpl: Calling a method in the system process without a qualified user: android.app.ContextImpl.bindService:1649 android.content.ContextWrapper.bindService:705 com.yfve.t19c.projection.androidauto.proxy.AndroidAutoClient$3.run:408 <bottom of call stack> <bottom of call stack> 
+12-18 23:29:51.965  2532  2551 W ActivityManager: Unable to start service Intent { act=com.yfve.t19c.projection.androidauto.uiproxy.uiproxyservice pkg=vendor.yfvet.projection.androidauto } U=0: not found
+12-18 23:29:52.249  2532  2551 E WifiVendorHal: getWlanWakeReasonCount(l.2103) failed {.code = ERROR_NOT_SUPPORTED, .description = }
+12-18 23:29:52.293  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0215
+12-18 23:29:52.293  2388  2773 V u-blox  : CProtocolUBX::processMessage: Processing RXM_RAWX message...
+12-18 23:29:52.307  2388  2773 V u-blox  : CProtocolUBX::Process: New message with ID: 0x0107
+12-18 23:29:52.307  2388  2773 V u-blox  : : Processing NAV_PVT message...
+
+--------------------------------------------------------------------
+Last Flush Time: {}
+--------------------------------------------------------------------
+No fates fetched for "Last failed connection fates"
+HAL provided zero fates for "Latest fates"
+No last mile log for "Last failed last-mile log"
+-------------------------- Latest last-mile log ---------------------------
+# tracer: nop
+#
+#                              _-----=> irqs-off
+#                             / _----=> need-resched
+#                            | / _---=> hardirq/softirq
+#                            || / _--=> preempt-depth
+#                            ||| /     delay
+#           TASK-PID   CPU#  ||||    TIMESTAMP  FUNCTION
+#              | |       |   ||||       |         |
+--------------------------------------------------------------------
+--------------------------------------------------------------------
+IpClient logs have moved to dumpsys network_stack
+Dump of WifiConnectivityManager
+WifiConnectivityManager - Log Begin ----
+2024-12-23T16:55:33.425 - ScoredNetworkEvaluator constructed. mNetworkRecommendationsEnabled: false
+2024-12-23T16:55:33.468 - PNO settings: min5GHzRssi -77 min24GHzRssi -80 currentConnectionBonus 16 sameNetworkBonus 24 secureNetworkBonus 80 initialScoreMax 112
+2024-12-23T16:55:33.473 - handleScreenStateChanged: screenOn=true
+2024-12-23T16:55:36.957 - Set WiFi enabled
+2024-12-23T16:55:36.958 - Stopping WifiConnectivityManager
+2024-12-23T16:55:36.958 - scheduleWatchdogTimer
+2024-12-23T16:55:37.294 - setTrustedConnectionAllowed: allowed=true
+2024-12-23T16:55:37.294 - Set WiFiConnectivityManager enabled
+2024-12-23T16:55:37.294 - Starting up WifiConnectivityManager
+2024-12-23T16:55:37.985 - AllSingleScanListener onResults: start network selection
+2024-12-23T16:55:37.989 - Networks filtered out due to invalid SSID: 02:4b:f3:ab:67:17 / 44:d7:91:1b:f6:19 / 0a:84:8d:ba:f7:f9 / 4c:d1:a1:19:9d:19 / 
+2024-12-23T16:55:37.989 - Networks filtered out due to low signal strength: lejiagongyu:c8:3a:35:3e:fc:48(2.4GHz)-81 / M306:bc:54:fc:d8:7c:8a(2.4GHz)-86 / 204:1c:60:de:c8:56:8e(2.4GHz)-81 / 
+2024-12-23T16:55:37.990 - About to run SavedNetworkEvaluator :
+2024-12-23T16:55:37.990 - did not see any good candidates.
+2024-12-23T16:55:37.990 - About to run NetworkSuggestionEvaluator :
+2024-12-23T16:55:37.990 - did not see any matching network suggestions.
+2024-12-23T16:55:37.991 - About to run PasspointNetworkEvaluator :
+2024-12-23T16:55:38.785 - No suitable Passpoint network found
+2024-12-23T16:55:38.785 - About to run CarrierNetworkEvaluator :
+2024-12-23T16:55:38.785 - About to run ScoredNetworkEvaluator :
+2024-12-23T16:55:38.785 - Skipping evaluateNetworks; Network recommendations disabled.
+2024-12-23T16:55:38.786 - BubbleFunScorer_v1 would choose -1 score -Infinity+/-Infinity expid 42598151
+2024-12-23T16:55:38.786 - CompatibilityScorer chooses -1 score -Infinity+/-Infinity expid 42504592
+2024-12-23T16:55:38.786 - ScoreCardBasedScorer would choose -1 score -Infinity+/-Infinity expid 42902385
+2026-12-18T23:23:58.391 - periodicScanTimerHandler
+2026-12-18T23:24:00.064 - AllSingleScanListener onResults: start network selection
+2026-12-18T23:24:00.065 - Networks filtered out due to invalid SSID: 4c:d1:a1:19:9d:19 / 02:4b:f3:db:67:17 / fa:c9:03:fd:14:3b / 
+2026-12-18T23:24:00.065 - Networks filtered out due to low signal strength: lejiagongyu:c8:3a:35:3e:fc:48(2.4GHz)-82 / 12345:64:6e:97:06:ff:f2(2.4GHz)-81 / 
+2026-12-18T23:24:00.065 - About to run SavedNetworkEvaluator :
+2026-12-18T23:24:00.065 - did not see any good candidates.
+2026-12-18T23:24:00.065 - About to run NetworkSuggestionEvaluator :
+2026-12-18T23:24:00.066 - did not see any matching network suggestions.
+2026-12-18T23:24:00.066 - About to run PasspointNetworkEvaluator :
+2026-12-18T23:24:00.070 - No suitable Passpoint network found
+2026-12-18T23:24:00.071 - About to run CarrierNetworkEvaluator :
+2026-12-18T23:24:00.071 - About to run ScoredNetworkEvaluator :
+2026-12-18T23:24:00.071 - Skipping evaluateNetworks; Network recommendations disabled.
+2026-12-18T23:24:00.071 - BubbleFunScorer_v1 would choose -1 score -Infinity+/-Infinity expid 42598151
+2026-12-18T23:24:00.071 - CompatibilityScorer chooses -1 score -Infinity+/-Infinity expid 42504592
+2026-12-18T23:24:00.071 - ScoreCardBasedScorer would choose -1 score -Infinity+/-Infinity expid 42902385
+2026-12-18T23:24:38.393 - periodicScanTimerHandler
+2026-12-18T23:24:40.111 - AllSingleScanListener onResults: start network selection
+2026-12-18T23:24:40.112 - Networks filtered out due to invalid SSID: fa:c9:03:fd:14:3b / 
+2026-12-18T23:24:40.112 - Networks filtered out due to low signal strength: 204:1c:60:de:c8:56:8e(2.4GHz)-83 / 榴莲:40:31:3c:db:70:18(5GHz)-80 / 阿里巴巴:00:4b:f3:9b:67:19(5GHz)-79 / 301:68:77:24:24:ac:f6(5GHz)-82 / Tonpin:4c:d1:a1:19:9d:14(2.4GHz)-82 / 
+2026-12-18T23:24:40.113 - About to run SavedNetworkEvaluator :
+2026-12-18T23:24:40.113 - did not see any good candidates.
+2026-12-18T23:24:40.113 - About to run NetworkSuggestionEvaluator :
+2026-12-18T23:24:40.113 - did not see any matching network suggestions.
+2026-12-18T23:24:40.113 - About to run PasspointNetworkEvaluator :
+2026-12-18T23:24:40.124 - No suitable Passpoint network found
+2026-12-18T23:24:40.124 - About to run CarrierNetworkEvaluator :
+2026-12-18T23:24:40.124 - About to run ScoredNetworkEvaluator :
+2026-12-18T23:24:40.124 - Skipping evaluateNetworks; Network recommendations disabled.
+2026-12-18T23:24:40.124 - BubbleFunScorer_v1 would choose -1 score -Infinity+/-Infinity expid 42598151
+2026-12-18T23:24:40.124 - CompatibilityScorer chooses -1 score -Infinity+/-Infinity expid 42504592
+2026-12-18T23:24:40.125 - ScoreCardBasedScorer would choose -1 score -Infinity+/-Infinity expid 42902385
+2026-12-18T23:25:58.393 - periodicScanTimerHandler
+2026-12-18T23:26:00.095 - AllSingleScanListener onResults: start network selection
+2026-12-18T23:26:00.106 - Networks filtered out due to invalid SSID: fa:c9:03:fd:14:3b / 02:4b:f3:ab:67:17 / 0a:67:61:4c:75:ce / 0a:84:8d:ba:f7:f9 / 
+2026-12-18T23:26:00.106 - Networks filtered out due to low signal strength: 204:1c:60:de:c8:56:8e(2.4GHz)-81 / 阿里巴巴:00:4b:f3:9b:67:19(5GHz)-79 / Tonpin:4c:d1:a1:19:9d:14(2.4GHz)-82 / 12345:64:6e:97:06:ff:f2(2.4GHz)-83 / 
+2026-12-18T23:26:00.106 - About to run SavedNetworkEvaluator :
+2026-12-18T23:26:00.106 - did not see any good candidates.
+2026-12-18T23:26:00.107 - About to run NetworkSuggestionEvaluator :
+2026-12-18T23:26:00.107 - did not see any matching network suggestions.
+2026-12-18T23:26:00.111 - About to run PasspointNetworkEvaluator :
+2026-12-18T23:26:00.116 - No suitable Passpoint network found
+2026-12-18T23:26:00.117 - About to run CarrierNetworkEvaluator :
+2026-12-18T23:26:00.117 - About to run ScoredNetworkEvaluator :
+2026-12-18T23:26:00.117 - Skipping evaluateNetworks; Network recommendations disabled.
+2026-12-18T23:26:00.117 - BubbleFunScorer_v1 would choose -1 score -Infinity+/-Infinity expid 42598151
+2026-12-18T23:26:00.117 - CompatibilityScorer chooses -1 score -Infinity+/-Infinity expid 42504592
+2026-12-18T23:26:00.117 - ScoreCardBasedScorer would choose -1 score -Infinity+/-Infinity expid 42902385
+2026-12-18T23:28:38.395 - periodicScanTimerHandler
+2026-12-18T23:28:40.138 - AllSingleScanListener onResults: start network selection
+2026-12-18T23:28:40.139 - Networks filtered out due to invalid SSID: fa:c9:03:fd:14:3b / 02:4b:f3:ab:67:17 / 0a:84:8d:ba:f7:f9 / 44:d7:91:1b:f6:19 / 4c:d1:a1:19:9d:15 / 
+2026-12-18T23:28:40.140 - Networks filtered out due to low signal strength: 207:fc:d7:33:51:01:30(2.4GHz)-81 / 204:1c:60:de:c8:56:8e(2.4GHz)-81 / Tonpin:4c:d1:a1:19:9d:14(2.4GHz)-83 / 12345:64:6e:97:06:ff:f2(2.4GHz)-85 / lejiagongyu:c8:3a:35:3e:fc:48(2.4GHz)-85 / xiaomi-77:a4:ba:70:0a:ab:4a(2.4GHz)-81 / 管理处:b0:df:c1:18:17:f1(2.4GHz)-88 / 203:bc:54:fc:1b:d8:56(2.4GHz)-83 / 
+2026-12-18T23:28:40.140 - About to run SavedNetworkEvaluator :
+2026-12-18T23:28:40.140 - did not see any good candidates.
+2026-12-18T23:28:40.140 - About to run NetworkSuggestionEvaluator :
+2026-12-18T23:28:40.141 - did not see any matching network suggestions.
+2026-12-18T23:28:40.141 - About to run PasspointNetworkEvaluator :
+2026-12-18T23:28:40.151 - No suitable Passpoint network found
+2026-12-18T23:28:40.156 - About to run CarrierNetworkEvaluator :
+2026-12-18T23:28:40.157 - About to run ScoredNetworkEvaluator :
+2026-12-18T23:28:40.157 - Skipping evaluateNetworks; Network recommendations disabled.
+2026-12-18T23:28:40.157 - BubbleFunScorer_v1 would choose -1 score -Infinity+/-Infinity expid 42598151
+2026-12-18T23:28:40.157 - CompatibilityScorer chooses -1 score -Infinity+/-Infinity expid 42504592
+2026-12-18T23:28:40.157 - ScoreCardBasedScorer would choose -1 score -Infinity+/-Infinity expid 42902385
+WifiConnectivityManager - Log End ----
+WifiOpenNetworkNotifier: 
+mSettingEnabled true
+currentTime: 1797607792449
+mNotificationRepeatTime: 0
+mState: 0
+mBlacklistedSsids: {}
+WifiCarrierNetworkNotifier: 
+mSettingEnabled true
+currentTime: 1797607792449
+mNotificationRepeatTime: 0
+mState: 0
+mBlacklistedSsids: {}
+CarrierNetworkConfig: 
+mCarrierNetworkMap={}
+mIsCarrierImsiEncryptionInfoAvailable=false
+mLastImsiEncryptionInfo=null
+Dump of WakeupController
+USE_PLATFORM_WIFI_WAKE: true
+mWifiWakeupEnabled: true
+isOnboarded: false
+configStore hasBeenRead: true
+mIsActive: false
+mNumScansHandled: 0
+WakeupLock: 
+mNumScans: 0
+mIsInitialized: true
+Locked networks: 0
+Dump of LinkProbeManager
+LinkProbeManager - link probing supported by device: false
+LinkProbeManager - link probing feature flag enabled: false
+LinkProbeManager - mLastLinkProbeTimestampMs: 0
+LinkProbeManager - mLastTxSuccessIncreaseTimestampMs: 0
+LinkProbeManager - mLastTxSuccessCount: 0
+LinkProbeManager - mLastScreenOnTimestampMs: 0
+LinkProbeManager - mTimedQuotaManager: TimedQuotaManager{mQuota=192, mPeriodMillis=86400000, mStartTimeMillis=15870, mLastPeriod=0, mConsumedQuota=0}
+Dump of WifiLastResortWatchdog
+WifiLastResortWatchdog - Log Begin ----
+2024-12-23T16:55:33.467 - updateDeviceConfigFlags: mAbnormalConnectionDurationMs = 30000, mAbnormalConnectionBugreportEnabled = false
+WifiLastResortWatchdog - Log End ----
+
+WifiScoreCard:
+
+WifiMetrics:
+mConnectionEvents:
+mWifiLogProto.numSavedNetworks=3
+mWifiLogProto.numSavedNetworksWithMacRandomization=0
+mWifiLogProto.numOpenNetworks=1
+mWifiLogProto.numLegacyPersonalNetworks=2
+mWifiLogProto.numLegacyEnterpriseNetworks=0
+mWifiLogProto.numEnhancedOpenNetworks=0
+mWifiLogProto.numWpa3PersonalNetworks=0
+mWifiLogProto.numWpa3EnterpriseNetworks=0
+mWifiLogProto.numHiddenNetworks=3
+mWifiLogProto.numPasspointNetworks=0
+mWifiLogProto.isLocationEnabled=false
+mWifiLogProto.isScanningAlwaysEnabled=false
+mWifiLogProto.numNetworksAddedByUser=0
+mWifiLogProto.numNetworksAddedByApps=3
+mWifiLogProto.numNonEmptyScanResults=5
+mWifiLogProto.numEmptyScanResults=0
+mWifiLogProto.numConnecitvityOneshotScans=5
+mWifiLogProto.numOneshotScans=5
+mWifiLogProto.numOneshotHasDfsChannelScans=5
+mWifiLogProto.numBackgroundScans=0
+mWifiLogProto.numExternalAppOneshotScanRequests=0
+mWifiLogProto.numExternalForegroundAppOneshotScanRequestsThrottled=0
+mWifiLogProto.numExternalBackgroundAppOneshotScanRequestsThrottled=0
+mScanReturnEntries:
+  SCAN_UNKNOWN: 0
+  SCAN_SUCCESS: 5
+  SCAN_FAILURE_INTERRUPTED: 0
+  SCAN_FAILURE_INVALID_CONFIGURATION: 0
+  FAILURE_WIFI_DISABLED: 0
+mSystemStateEntries: <state><screenOn> : <scansInitiated>
+  WIFI_UNKNOWN       ON: 0
+  WIFI_DISABLED      ON: 0
+  WIFI_DISCONNECTED  ON: 5
+  WIFI_ASSOCIATED    ON: 0
+  WIFI_UNKNOWN      OFF: 0
+  WIFI_DISABLED     OFF: 0
+  WIFI_DISCONNECTED OFF: 0
+  WIFI_ASSOCIATED   OFF: 0
+mWifiLogProto.numConnectivityWatchdogPnoGood=0
+mWifiLogProto.numConnectivityWatchdogPnoBad=0
+mWifiLogProto.numConnectivityWatchdogBackgroundGood=0
+mWifiLogProto.numConnectivityWatchdogBackgroundBad=0
+mWifiLogProto.numLastResortWatchdogTriggers=0
+mWifiLogProto.numLastResortWatchdogBadAssociationNetworksTotal=0
+mWifiLogProto.numLastResortWatchdogBadAuthenticationNetworksTotal=0
+mWifiLogProto.numLastResortWatchdogBadDhcpNetworksTotal=0
+mWifiLogProto.numLastResortWatchdogBadOtherNetworksTotal=0
+mWifiLogProto.numLastResortWatchdogAvailableNetworksTotal=0
+mWifiLogProto.numLastResortWatchdogTriggersWithBadAssociation=0
+mWifiLogProto.numLastResortWatchdogTriggersWithBadAuthentication=0
+mWifiLogProto.numLastResortWatchdogTriggersWithBadDhcp=0
+mWifiLogProto.numLastResortWatchdogTriggersWithBadOther=0
+mWifiLogProto.numLastResortWatchdogSuccesses=0
+mWifiLogProto.watchdogTotalConnectionFailureCountAfterTrigger=0
+mWifiLogProto.watchdogTriggerToConnectionSuccessDurationMs=-1
+mWifiLogProto.recordDurationSec=378
+mWifiLogProto.rssiPollCount: {}
+mWifiLogProto.rssiPollDeltaCount: Printing counts for [-127, 127]
+  0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 
+mWifiLogProto.linkSpeedCounts: 
+mWifiLogProto.alertReasonCounts=()
+mWifiLogProto.numTotalScanResults=115
+mWifiLogProto.numOpenNetworkScanResults=1
+mWifiLogProto.numLegacyPersonalNetworkScanResults=114
+mWifiLogProto.numLegacyEnterpriseNetworkScanResults=0
+mWifiLogProto.numEnhancedOpenNetworkScanResults=0
+mWifiLogProto.numWpa3PersonalNetworkScanResults=0
+mWifiLogProto.numWpa3EnterpriseNetworkScanResults=0
+mWifiLogProto.numHiddenNetworkScanResults=17
+mWifiLogProto.numHotspot2R1NetworkScanResults=0
+mWifiLogProto.numHotspot2R2NetworkScanResults=0
+mWifiLogProto.numScans=5
+mWifiLogProto.WifiScoreCount: [0, 60]
+0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 
+mWifiLogProto.WifiUsabilityScoreCount: [0, 100]
+0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 
+mWifiLogProto.SoftApManagerReturnCodeCounts:
+  SUCCESS: 1
+  FAILED_GENERAL_ERROR: 0
+  FAILED_NO_CHANNEL: 0
+
+mWifiLogProto.numHalCrashes=0
+mWifiLogProto.numWificondCrashes=0
+mWifiLogProto.numSupplicantCrashes=0
+mWifiLogProto.numHostapdCrashes=0
+mWifiLogProto.numSetupClientInterfaceFailureDueToHal=0
+mWifiLogProto.numSetupClientInterfaceFailureDueToWificond=0
+mWifiLogProto.numSetupClientInterfaceFailureDueToSupplicant=0
+mWifiLogProto.numSetupSoftApInterfaceFailureDueToHal=0
+mWifiLogProto.numSetupSoftApInterfaceFailureDueToWificond=0
+mWifiLogProto.numSetupSoftApInterfaceFailureDueToHostapd=0
+mWifiLogProto.numSarSensorRegistrationFailures=0
+StaEventList:
+12-23 16:55:36.958 WIFI_ENABLED
+mWifiLogProto.numPasspointProviders=0
+mWifiLogProto.numPasspointProviderInstallation=0
+mWifiLogProto.numPasspointProviderInstallSuccess=0
+mWifiLogProto.numPasspointProviderUninstallation=0
+mWifiLogProto.numPasspointProviderUninstallSuccess=0
+mWifiLogProto.numPasspointProvidersSuccessfullyConnected=0
+mWifiLogProto.installedPasspointProfileTypeForR1:{}
+mWifiLogProto.installedPasspointProfileTypeForR2:{}
+mWifiLogProto.passpointProvisionStats.numProvisionSuccess=0
+mWifiLogProto.passpointProvisionStats.provisionFailureCount:{}
+mWifiLogProto.numRadioModeChangeToMcc=0
+mWifiLogProto.numRadioModeChangeToScc=0
+mWifiLogProto.numRadioModeChangeToSbs=0
+mWifiLogProto.numRadioModeChangeToDbs=0
+mWifiLogProto.numSoftApUserBandPreferenceUnsatisfied=0
+mTotalSsidsInScanHistogram:{13=2, 14=1, 15=1, 16=1}
+mTotalBssidsInScanHistogram:{16=1, 17=2, 18=1, 19=1}
+mAvailableOpenSsidsInScanHistogram:{0=5}
+mAvailableOpenBssidsInScanHistogram:{0=5}
+mAvailableSavedSsidsInScanHistogram:{0=5}
+mAvailableSavedBssidsInScanHistogram:{0=5}
+mAvailableOpenOrSavedSsidsInScanHistogram:{0=5}
+mAvailableOpenOrSavedBssidsInScanHistogram:{0=5}
+mAvailableSavedPasspointProviderProfilesInScanHistogram:{0=5}
+mAvailableSavedPasspointProviderBssidsInScanHistogram:{0=5}
+mWifiLogProto.partialAllSingleScanListenerResults=0
+mWifiLogProto.fullBandAllSingleScanListenerResults=5
+mWifiAwareMetrics:
+mLastEnableUsageMs:0
+mLastEnableUsageInThisSampleWindowMs:0
+mAvailableTimeMs:0
+mHistogramAwareAvailableDurationMs:
+mLastEnableAwareMs:0
+mLastEnableAwareInThisSampleWindowMs:0
+mEnabledTimeMs:0
+mHistogramAwareEnabledDurationMs:
+mAttachDataByUid:
+mAttachStatusData:
+mHistogramAttachDuration:
+mMaxPublishInApp:0
+mMaxSubscribeInApp:0
+mMaxDiscoveryInApp:0
+mMaxPublishInSystem:0
+mMaxSubscribeInSystem:0
+mMaxDiscoveryInSystem:0
+mPublishStatusData:
+mSubscribeStatusData:
+mHistogramPublishDuration:
+mHistogramSubscribeDuration:
+mAppsWithDiscoverySessionResourceFailure:
+mMaxPublishWithRangingInApp:0
+mMaxSubscribeWithRangingInApp:0
+mMaxPublishWithRangingInSystem:0
+mMaxSubscribeWithRangingInSystem:0
+mHistogramSubscribeGeofenceMin:
+mHistogramSubscribeGeofenceMax:
+mNumSubscribesWithRanging:0
+mNumMatchesWithRanging:0
+mNumMatchesWithoutRangingForRangingEnabledSubscribes:0
+mMaxNdiInApp:0
+mMaxNdpInApp:0
+mMaxSecureNdpInApp:0
+mMaxNdiInSystem:0
+mMaxNdpInSystem:0
+mMaxSecureNdpInSystem:0
+mMaxNdpPerNdi:0
+mInBandNdpStatusData:
+mOutOfBandNdpStatusData:
+mNdpCreationTimeDuration:
+mNdpCreationTimeMin:-1
+mNdpCreationTimeMax:0
+mNdpCreationTimeSum:0
+mNdpCreationTimeSumSq:0
+mNdpCreationTimeNumSamples:0
+mHistogramNdpDuration:
+mRttMetrics:
+RTT Metrics:
+mNumStartRangingCalls:0
+mOverallStatusHistogram:{}
+AP:numCalls=0, numIndividualCalls=0, perUidInfo={}, numRequestsHistogram={}, requestGapHistogram={}, statusHistogram={}, measuredDistanceHistogram={}
+AWARE:numCalls=0, numIndividualCalls=0, perUidInfo={}, numRequestsHistogram={}, requestGapHistogram={}, statusHistogram={}, measuredDistanceHistogram={}
+mPnoScanMetrics.numPnoScanAttempts=0
+mPnoScanMetrics.numPnoScanFailed=0
+mPnoScanMetrics.numPnoScanStartedOverOffload=0
+mPnoScanMetrics.numPnoScanFailedOverOffload=0
+mPnoScanMetrics.numPnoFoundNetworkEvents=0
+mWifiLinkLayerUsageStats.loggingDurationMs=0
+mWifiLinkLayerUsageStats.radioOnTimeMs=0
+mWifiLinkLayerUsageStats.radioTxTimeMs=0
+mWifiLinkLayerUsageStats.radioRxTimeMs=0
+mWifiLinkLayerUsageStats.radioScanTimeMs=0
+mWifiLinkLayerUsageStats.radioNanScanTimeMs=0
+mWifiLinkLayerUsageStats.radioBackgroundScanTimeMs=0
+mWifiLinkLayerUsageStats.radioRoamScanTimeMs=0
+mWifiLinkLayerUsageStats.radioPnoScanTimeMs=0
+mWifiLinkLayerUsageStats.radioHs20ScanTimeMs=0
+mWifiLogProto.connectToNetworkNotificationCount={}
+mWifiLogProto.connectToNetworkNotificationActionCount={}
+mWifiLogProto.openNetworkRecommenderBlacklistSize=0
+mWifiLogProto.isWifiNetworksAvailableNotificationOn=true
+mWifiLogProto.numOpenNetworkRecommendationUpdates=0
+mWifiLogProto.numOpenNetworkConnectMessageFailedToSend=0
+mWifiLogProto.observedHotspotR1ApInScanHistogram={0=5}
+mWifiLogProto.observedHotspotR2ApInScanHistogram={0=5}
+mWifiLogProto.observedHotspotR1EssInScanHistogram={0=5}
+mWifiLogProto.observedHotspotR2EssInScanHistogram={0=5}
+mWifiLogProto.observedHotspotR1ApsPerEssInScanHistogram={}
+mWifiLogProto.observedHotspotR2ApsPerEssInScanHistogram={}
+mWifiLogProto.observed80211mcSupportingApsInScanHistogram{0=5}
+mSoftApTetheredEvents:
+event_type=0,time_stamp_millis=25473,num_connected_clients=0,channel_frequency=5765,channel_bandwidth=3
+mSoftApLocalOnlyEvents:
+mWpsMetrics.numWpsAttempts=0
+mWpsMetrics.numWpsSuccess=0
+mWpsMetrics.numWpsStartFailure=0
+mWpsMetrics.numWpsOverlapFailure=0
+mWpsMetrics.numWpsTimeoutFailure=0
+mWpsMetrics.numWpsOtherConnectionFailure=0
+mWpsMetrics.numWpsSupplicantFailure=0
+mWpsMetrics.numWpsCancellation=0
+Wifi power metrics:
+Logging duration (time on battery): 0
+Energy consumed by wifi (mAh): 0.0
+Amount of time wifi is in idle (ms): 0
+Amount of time wifi is in rx (ms): 0
+Amount of time wifi is in tx (ms): 0
+Amount of time kernel is active because of wifi data (ms): 0
+Amount of time wifi is in sleep (ms): 0
+Amount of time wifi is scanning (ms): 0
+Number of packets sent (tx): 0
+Number of bytes sent (tx): 0
+Number of packets received (rx): 0
+Number of bytes sent (rx): 0
+Energy consumed across measured wifi rails (mAh): 0
+Wifi radio usage metrics:
+Logging duration (time on battery): 0
+Amount of time wifi is in scan mode while on battery (ms): 0
+-------WifiWake metrics-------
+mTotalSessions: 0
+mTotalWakeups: 0
+mIgnoredStarts: 0
+mIsInSession: false
+Stored Sessions: 0
+----end of WifiWake metrics----
+mWifiLogProto.isMacRandomizationOn=false
+mWifiLogProto.scoreExperimentId=
+mExperimentValues.wifiIsUnusableLoggingEnabled=true
+mExperimentValues.wifiDataStallMinTxBad=1
+mExperimentValues.wifiDataStallMinTxSuccessWithoutRx=50
+mExperimentValues.linkSpeedCountsLoggingEnabled=true
+mExperimentValues.dataStallDurationMs=1500
+mExperimentValues.dataStallTxTputThrMbps=2
+mExperimentValues.dataStallRxTputThrMbps=2
+mExperimentValues.dataStallTxPerThr=90
+mExperimentValues.dataStallCcaLevelThr=100
+WifiIsUnusableEventList: 
+Hardware Version: 
+mWifiUsabilityStatsEntriesList:
+mWifiUsabilityStatsList:
+mMobilityStatePnoStatsMap:
+device_mobility_state=0,num_times_entered_state=1,total_duration_ms=0,pno_duration_ms=0
+WifiP2pMetrics:
+mConnectionEvents:
+mGroupEvents:
+mWifiP2pStatsProto.numPersistentGroup=0
+mWifiP2pStatsProto.numTotalPeerScans=0
+mWifiP2pStatsProto.numTotalServiceScans=0
+mDppMetrics:
+---Easy Connect/DPP metrics---
+mWifiDppLogProto.numDppConfiguratorInitiatorRequests=0
+mWifiDppLogProto.numDppEnrolleeInitiatorRequests=0
+mWifiDppLogProto.numDppEnrolleeSuccess=0
+---End of Easy Connect/DPP metrics---
+mWifiConfigStoreReadDurationHistogram:{4=1}
+mWifiConfigStoreWriteDurationHistogram:{}
+mLinkProbeSuccessRssiCounts:{}
+mLinkProbeFailureRssiCounts:{}
+mLinkProbeSuccessLinkSpeedCounts:{}
+mLinkProbeFailureLinkSpeedCounts:{}
+mLinkProbeSuccessSecondsSinceLastTxSuccessHistogram:{}
+mLinkProbeFailureSecondsSinceLastTxSuccessHistogram:{}
+mLinkProbeSuccessElapsedTimeMsHistogram:{}
+mLinkProbeFailureReasonCounts:{}
+mLinkProbeExperimentProbeCounts:{}
+mNetworkSelectionExperimentPairNumChoicesCounts:{Pair{42598151 42504592}=NetworkSelectionExperimentResults{sameSelectionNumChoicesCounter={0=5}, differentSelectionNumChoicesCounter={}}, Pair{42902385 42504592}=NetworkSelectionExperimentResults{sameSelectionNumChoicesCounter={0=5}, differentSelectionNumChoicesCounter={}}, Pair{0 42504592}=NetworkSelectionExperimentResults{sameSelectionNumChoicesCounter={0=5}, differentSelectionNumChoicesCounter={}}}
+mLinkProbeStaEventCount:0
+mWifiNetworkRequestApiLog:
+num_apps: 0
+num_connect_success: 0
+num_request: 0
+num_user_approval_bypass: 0
+num_user_reject: 0
+
+mWifiNetworkRequestApiMatchSizeHistogram:
+{}
+mWifiNetworkSuggestionApiLog:
+num_connect_failure: 0
+num_connect_success: 0
+num_modification: 0
+
+mWifiNetworkSuggestionApiMatchSizeHistogram:
+{}
+mNetworkIdToNominatorId:
+{}
+mWifiLockStats:
+high_perf_active_time_ms: 0
+low_latency_active_time_ms: 0
+
+mWifiLockHighPerfAcqDurationSecHistogram:
+{}
+mWifiLockLowLatencyAcqDurationSecHistogram:
+{}
+mWifiLockHighPerfActiveSessionDurationSecHistogram:
+{}
+mWifiLockLowLatencyActiveSessionDurationSecHistogram:
+{}
+mWifiToggleStats:
+num_toggle_off_normal: 0
+num_toggle_off_privileged: 0
+num_toggle_on_normal: 0
+num_toggle_on_privileged: 1
+
+mWifiLogProto.numAddOrUpdateNetworkCalls=0
+mWifiLogProto.numEnableNetworkCalls=0
+mWifiLogProto.txLinkSpeedCount2g={}
+mWifiLogProto.txLinkSpeedCount5gLow={}
+mWifiLogProto.txLinkSpeedCount5gMid={}
+mWifiLogProto.txLinkSpeedCount5gHigh={}
+mWifiLogProto.rxLinkSpeedCount2g={}
+mWifiLogProto.rxLinkSpeedCount5gLow={}
+mWifiLogProto.rxLinkSpeedCount5gMid={}
+mWifiLogProto.rxLinkSpeedCount5gHigh={}
+
+Dump of WifiNetworkSuggestionsManager
+WifiNetworkSuggestionsManager - Networks Begin ----
+WifiNetworkSuggestionsManager - Networks End ----
+WifiNetworkSuggestionsManager - Network Suggestions matching connection: null
+
+Dump of WifiBackupRestore
+
+ScoringParams: settings put global wifi_score_params rssi2=-83:-80:-73:-60,rssi5=-80:-77:-70:-57,pps=0:1:100,horizon=15,nud=8,expid=0
+
+WifiScoreReport:
+time,session,netid,rssi,filtered_rssi,rssi_threshold, freq,txLinkSpeed,rxLinkSpeed,tx_good,tx_retry,tx_bad,rx_pps,nudrq,nuds,s1,s2,score
+
+Dump of SarManager
+isSarSupported: false
+isSarVoiceCallSupported: false
+isSarSoftApSupported: false
+isSarSensorSupported: false
+
+

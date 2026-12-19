@@ -213,7 +213,52 @@
 - **开箱直连失败的字节级实锤根因（双重阻断）**：
   1. **蓝牙侧被车机 `bse_rfcomm` 联合 SDP 搜索拦死**：抓获车机原始 HCI SDP 发包（`16:47:23.948`）：`35 14 [19 11 01] [1C 00 00 00 00 DE CA FA DE DE CA DE AF DE CA CA FE]`——车机要求**同一条 SDP 记录同时包含 `0x1101 (SerialPort)` 和 `iAP2 UUID`**；而 Android 公开 API `listenUsingRfcommWithServiceRecord` 仅写入单个 128-bit UUID（不含 `0x1101`），导致手机回复 0 条匹配记录（`03 00 00 00 05 00 00 00 00 00`），车机 `RfcommImpl: mSdpChannels length: 0` 连续 5 次失败并终止蓝牙 iAP2。
   2. **Wi-Fi 侧被 `mcarplay v0.1.9` 状态机主动忽略**：由于蓝牙 iAP2 未建立，`mcarplay` 状态机停留在 `LISTENING`，收到车机 4 次 `GET /ctrl-int/1/connect` 邀请后均执行 `INVITE_IGNORE_UNOWNED` 忽略，**因此本轮尚未进入 AirPlay `pair-verify` / `SETUP` / `RECORD` 实测阶段**。
-- **阶段路线评估**：
-  - `mcarplay v0.1.9` 官方 APK **无法开箱直连** 2024 款艾瑞泽8；
-  - 若后续探索方案 B/D，可尝试修改 MIT 开源 `mcarplay` 放行 Wi-Fi 手动模式下的 `ctrl-int/1/connect` 邀请，以实测 2024 款车机是否接受无 MFi 硬件的 `pair-verify`（仍属**待验证**）；
-  - 方案 A（ArrizoLink 自研双端）已完成 P03 实机跑通且完全自主可控，可随时推进 P04（触控 + 音频）。
+- **阶段路线评估与后续 9 轮魔改实车定论（同日完成）**：
+  - 通过补丁放行 `ctrl-int/1/connect` 并在 5GHz (`192.168.33.1:7000`) 直连后，**证实 2024 款艾瑞泽8 可无 MFi 硬件通过 `pair-setup`/`pair-verify`/`auth-setup`/`SETUP`/`RECORD` 与 Wi-Fi iAP2**，且屏蔽奇瑞 `requestUI` 回退释放（`skipScreenRetakeRelease`）后 `CarplayActivity` 不再闪退、触控与 AAC-LC 音频协商正常。
+  - **致命阻断**：与真机 iPhone CarPlay 日志逐帧比对发现，真机 iPhone 的 `VideoConfig`（`len=32`）会触发车机原生 `VideoPlayer::feedData start because this is configure data`，而 `mcarplay` 无论改 Baseline 66 或 `0x27/0x28` SPS/PPS（`len=29/31`），车机 `VideoPlayer` 均始终不初始化 `AMediaCodec`（`SurfaceView activeBuffer=[0x0]`、`media.codec` 0% CPU），持续黑屏。因此**放弃方案 B（伪装 CarPlay）**，并已按用户要求彻底卸载手机端 `com.mcarplay.app` 与 `moe.shizuku.privileged.api`。
+
+---
+
+## 七、路线 1：ArrizoLink 车机端原生无线百度 CarLife / Jovi InCar 接收器实测记录（2026-12-19）
+
+### 7.1 方案背景与第三方 APK 兼容核查
+- **手机原生能力**：iQOO Z11 Turbo（OriginOS / Android 16）系统预装 **vivo Jovi InCar**（含 `com.baidu.carlife.vivo`），开启“智能车载 → 百度 CarLife → 开始连接”后，在手机热点网关（实测 `10.203.57.31`）监听标准 CarLife 7 条 TCP 端口（`7240/8240/9240/9241/9242/9340/9440`），自带独立虚拟横屏导航、手机息屏保持、反向触控与双路 PCM 音频（无需 Root、无需 Shizuku、无需 MediaProjection）。
+- **第三方开源 CarLife 车机 APK 实测**：
+  - `taksssss/carone`（`CarOne-1.0.0.apk`，GPL-3.0）推装 2024 款艾瑞泽8 车机失败：`INSTALL_FAILED_OLDER_SDK: Requires newer sdk version #32 (current version is #29)`。
+  - 百度官方仅公开发布手机端 `com.baidu.carlife`，车机端 `com.baidu.carlifevehicle` 无公开官网直链下载。
+
+### 7.2 ArrizoLink 原生 CarLife 接收端实车测试（车机 `0123459876` + iQOO `10CG8J07FM000ZJ`）
+- **第 1 轮（`1280×624`，同步 RSA-2048，2026-12-19 18:44）**：
+  - 7 条 TCP 通道全部 `ESTAB`（建链 **80ms**），CarLife 4.1 协议 + MD5 鉴权 + `CONTENT_ENCRYPTION=1`（RSA-2048 + AES-ECB）一次通过。
+  - 首帧硬解渲染成功（`OMX.vpu.video_decoder.avc`，`1280×624@30fps`，首帧 `1248ms`），动态画面 **12.0~29.8 fps**，平均单帧硬解 **`3.5~6.5 ms`**，连续渲染 **1832+ 帧**，`drop=0`、`err=0`。
+  - 媒体通道（`9240`）`AudioTrack (44100Hz 2ch)` 启动并收到首包 PCM（`3528B`）；用户现场确认画面、触控、声音、息屏、倒车恢复均可正常使用。
+  - 发现优化点：双核 Cortex-A55 同步生成 RSA-2048 耗时约 **2.76 秒**；投屏界面仍被旧左侧导航栏占用，仅显示 `1288×628`。
+- **第 2 轮（`1520×720` 满屏 + 后台自动直连 + RSA-2048 预热，2026-12-19 19:02）**：
+  - `BootCompletedReceiver` 收到 `MY_PACKAGE_REPLACED` 后自动拉起前台待命服务 `CarLifeEntryService`；后台 `MIN_PRIORITY` 线程预生成 RSA-2048 完成。
+  - 服务在用户未点任何按钮的情况下于 `19:02:30.376` 自动探测到 `10.203.57.31:7240` 并直接接管会话；RSA-2048 握手耗时由 **2758ms 降至 65ms（提速 ~42 倍）**，完整 7 通道建链 + 鉴权 + 加密 + 视频初始化仅 **491ms**。
+  - 手机实际按 **`1520×720@30fps`** 编码，`CastSurface` 铺满可用窗口，硬解 `avgDec=5.7ms`，`drop=0`、`err=0`。
+
+### 7.3 `0.4.0-carlife`（`versionCode = 4`）纯粹车机 CarLife 接收器实车验收记录（2026-12-19 21:04 ~ 21:21）
+- **改动内容**：
+  1. 移除旧 P01/P02/P03 多标签调试界面及 5 个冗余旧类，移除定位权限依赖；`MainActivity` 重构为纯粹满屏 CarLife 承接页（收到首帧即完全隐藏待机页，右上角仅留极简 `···` 快捷栏）。
+  2. 新增标准 Android 沉浸式全屏（`SYSTEM_UI_FLAG_IMMERSIVE_STICKY | HIDE_NAVIGATION | FULLSCREEN | LAYOUT_HIDE_NAVIGATION | LAYOUT_FULLSCREEN`），并针对奇瑞原厂左上角“小奇”悬浮语音球（`com.chery.cerence`，实测占 `x=0..188px, y=42..280px`）提供可选**左侧 192px 避让安全区（`1728×720`）**开关。
+  3. 升级 `CarLifeEntryService` 边缘悬浮入口（空闲 `● 互联` / 后台会话中 `● 互联中`），经车主确认授予标准 `SYSTEM_ALERT_WINDOW` 权限后，返回原厂桌面自动显示并支持拖动记忆位置。
+  4. **音频无声根因修复（实车定位并闭环）**：奇瑞 X9 的 `CarAudioService` / 功放 MCU 仅在应用持有 `AudioFocus` 时才打开 `bus0_media_out` / `bus3_navi_out` 扬声器通路；在 `CarLifeAudioPlayer` 补齐 `USAGE_MEDIA (AUDIOFOCUS_GAIN)` 与 `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE (AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)` 标准焦点申请及 `AudioTrack.WRITE_BLOCKING` 后，媒体音乐、高德导航语音播报及方向盘/中控物理音量调节全部恢复正常。
+- **实车验收量化指标（2026-12-19 21:05 ~ 21:21，车机 `0123459876` + iQOO `10CG8J07FM000ZJ`）**：
+  - **沉浸全屏与分辨率实测**：奇瑞 `LeftNavigationBar (287px)` 与 `StatusBar (100px)` 在标准沉浸标志下均隐藏（`isOnScreen=false`）；**`1920×720@30fps`**（首帧 `969ms`）与 **`1728×720@30fps`** 避让小奇模式（首帧 `1122ms`）双双硬解直出通过。
+  - **RSA-2048 后台预热实测**：预热命中后 `MD_RSA_KEY_REQUEST → AES 解密成功` 仅 **`40~65 ms`**。
+  - **边缘悬浮入口与无断连切回实测**：点击 `··· → 返回桌面` 后右侧边缘自动显示 `● 互联中`（`x=1561, y=34`），点击后 **0.49 秒**无缝切回 `1920×720` 画面且全程不断链、音频不中断。
+  - **连续运行稳定性与资源占用实测（`21:21` 现场抓取）**：
+    - `1920×720` 连续硬解渲染 **`2,800+` 帧**，平均单帧硬解 **`4.7 ~ 8.8 ms`**，队列 `q = 0`，**`drop = 0`、`err = 0`**，7 条 CarLife TCP 通道全部 `ESTAB`。
+    - 车机内存（`dumpsys meminfo com.arrizolink.headunit`）：**Total PSS = `59.2 MB`（`60,622 KB`）**，Java Heap `10.2 MB`，Native Heap `18.3 MB`，**Swap `0 KB`**。
+    - 车机 CPU（`top -n 1`）：`com.arrizolink.headunit` 仅占 **`11.4%`**（双核合计 200% 中的约 5.7%），`media.codec` `2.8%`，`audioserver` `2.8%`。
+  - **已实车验证通过项**：
+    - [x] `1920×720` 纯满屏 & `1728×720` 避让小奇双模式硬件解码直出（0 丢帧、0 报错）
+    - [x] 媒体音乐（`9240` → `bus0_media_out`）+ 高德导航 TTS 播报（`9241` → `bus3_navi_out`）+ 车机物理音量键联动
+    - [x] 反向触控、手机息屏保持、倒车影像切换恢复
+    - [x] 开机/覆盖安装自启服务、后台无感自动直连与返回桌面边缘 `● 互联` / `● 互联中` 悬浮入口
+  - **仍待后续验证项（严禁标为已通过）**：
+    - [ ] 手机蓝牙 HFP 来电/去电打断 CarLife 音乐后的自动恢复实测
+    - [ ] 车机彻底断电冷启动 `BOOT_COMPLETED` 自启与脱离电脑日常通勤验证
+    - [ ] 连续 30~60 分钟长途导航温升与稳定性烤机
+    - [ ] 车机顶棚麦克风回传 CarLife 语音助手（`9242` VR 通道，当前通话走原厂蓝牙 HFP 不受影响）

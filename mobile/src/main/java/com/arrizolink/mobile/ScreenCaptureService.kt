@@ -10,13 +10,19 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
 import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.arrizolink.protocol.VideoPreset
 import com.arrizolink.protocol.VideoSessionState
@@ -33,6 +39,8 @@ class ScreenCaptureService : Service() {
     private var videoEncoder: ScreenVideoEncoder? = null
     private var screenReceiverRegistered = false
     private var activeStreamId: Int = 0
+    private var orientationOverlayView: View? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -78,6 +86,7 @@ class ScreenCaptureService : Service() {
             ACTION_START_CAST -> {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 val presetId = intent.getStringExtra(EXTRA_PRESET_ID) ?: VideoPreset.P720.id
+                val lockLandscape = intent.getBooleanExtra(EXTRA_LOCK_LANDSCAPE, false)
                 val preset = VideoPreset.fromId(presetId)
                 val projectionData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -118,6 +127,9 @@ class ScreenCaptureService : Service() {
                     videoStateListener?.invoke(currentVideoState, latestVideoStats, null)
 
                     registerScreenReceiver()
+                    if (lockLandscape) {
+                        enableLandscapeOverlayIfAllowed()
+                    }
 
                     val enc = ScreenVideoEncoder(
                         context = this,
@@ -152,7 +164,16 @@ class ScreenCaptureService : Service() {
                     server.onRemoteVideoStopRequested = { reason ->
                         stopCaptureAndSelf("车机端停止投屏: $reason")
                     }
-                    enc.start()
+                    if (lockLandscape && orientationOverlayView != null) {
+                        // 等待系统切换为横屏后再初始化编码器，尽量直接以横屏分辨率起播
+                        mainHandler.postDelayed({
+                            if (videoEncoder === enc) {
+                                enc.start()
+                            }
+                        }, 280L)
+                    } else {
+                        enc.start()
+                    }
                 } catch (e: Exception) {
                     AppLog.error("Cast", "启动 MediaProjection 采集失败", e)
                     stopCaptureAndSelf("启动投屏失败: ${e.message}")
@@ -179,6 +200,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun releaseCaptureOnly() {
+        disableLandscapeOverlay()
         if (screenReceiverRegistered) {
             try {
                 unregisterReceiver(screenReceiver)
@@ -214,6 +236,52 @@ class ScreenCaptureService : Service() {
             }
             registerReceiver(screenReceiver, filter)
             screenReceiverRegistered = true
+        }
+    }
+
+    /**
+     * 当用户显式开启「投屏锁定横屏」且已授予系统悬浮窗权限时，添加一个 0x0 透明不可交互覆盖层请求横屏，
+     * 停止投屏时立即移除恢复手机原方向。
+     */
+    private fun enableLandscapeOverlayIfAllowed() {
+        if (!Settings.canDrawOverlays(this)) {
+            AppLog.warn("Cast", "未授予悬浮窗权限，跳过投屏锁定横屏")
+            return
+        }
+        disableLandscapeOverlay()
+        try {
+            val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val view = View(this)
+            val lp = WindowManager.LayoutParams(
+                0,
+                0,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                screenOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
+            wm.addView(view, lp)
+            orientationOverlayView = view
+            AppLog.info("Cast", "已启用投屏横屏锁定覆盖层（停止投屏后自动恢复）")
+        } catch (e: Exception) {
+            AppLog.warn("Cast", "启用投屏横屏锁定失败，回退跟随手机自然方向: ${e.message}")
+        }
+    }
+
+    private fun disableLandscapeOverlay() {
+        val view = orientationOverlayView ?: return
+        orientationOverlayView = null
+        mainHandler.post {
+            try {
+                val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                wm.removeViewImmediate(view)
+                AppLog.info("Cast", "已释放投屏横屏锁定，恢复手机自然方向")
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -264,6 +332,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         const val EXTRA_PRESET_ID = "preset_id"
+        const val EXTRA_LOCK_LANDSCAPE = "lock_landscape"
 
         private const val CHANNEL_ID = "arrizolink_screen_cast"
         private const val NOTIFICATION_ID = 18687
@@ -279,12 +348,19 @@ class ScreenCaptureService : Service() {
         @Volatile
         var videoStateListener: ((VideoSessionState, MobileVideoStats, String?) -> Unit)? = null
 
-        fun startCast(context: Context, resultCode: Int, data: Intent, preset: VideoPreset) {
+        fun startCast(
+            context: Context,
+            resultCode: Int,
+            data: Intent,
+            preset: VideoPreset,
+            lockLandscape: Boolean = false
+        ) {
             val intent = Intent(context, ScreenCaptureService::class.java).apply {
                 action = ACTION_START_CAST
                 putExtra(EXTRA_RESULT_CODE, resultCode)
                 putExtra(EXTRA_RESULT_DATA, data)
                 putExtra(EXTRA_PRESET_ID, preset.id)
+                putExtra(EXTRA_LOCK_LANDSCAPE, lockLandscape)
             }
             context.startForegroundService(intent)
         }

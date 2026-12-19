@@ -91,7 +91,22 @@
 ### TD-P02.1-03：P02.1 启动卡顿对比、30 分钟持续连接与 4/6/10Mbps 吞吐复测
 - **状态**：📋 登记为技术债务（后台 45s 内存采样、异步启动、证书不匹配停止重连已在代码中实现并通过单测，但尚未完成全量车机复测）
 
-### P03 待实机验证风险
-1. **720p / 1080p 持续 30FPS 硬解能力**：车机 `OMX.vpu.video_decoder.avc` 目前仅实测通过 `640×360` 本地 45 帧，720p/1080p 长时间解码帧率与发热需在实机逐档验证。
-2. **投屏期间原厂倒车影像接管与恢复**：已在代码中实现 Surface 销毁分离解码器、重建后自动请求 IDR 关键帧且不销毁控制会话，但需实机挂 R 档切回 P 档验证画面恢复耗时。
-3. **跨设备端到端延迟**：目前未做跨设备时钟同步，车机界面严格标注「网络 RTT（非端到端）」，不得将 RTT 等同于端到端画面延迟。
+### P03 实机发现、已修复问题与现存平台边界（2026-12-19 实测更新）
+1. **Android 14/15/16 旋转/重配重复 `createVirtualDisplay()` 导致授权撤销（已修复并实机验证）**：
+   - **现象**：第 1 轮实测旋转屏幕或重配编码器必报 `Don't take multiple captures by invoking MediaProjection#createVirtualDisplay multiple times on the same instance`。
+   - **修复**：`ScreenVideoEncoder` 改为单次创建 `VirtualDisplay`，重建 `MediaCodec` 时仅解绑 Surface 并调用 `virtualDisplay.resize(...) + surface = newSurface` 复用。
+2. **车机投屏期间主线程 `Davey 1.0~2.8s` 与 KeyStore 解密中断（已修复并实机验证）**：
+   - **根因**：`HeadunitSecurityStore` 无缓存导致每秒视频统计在解码线程与主线程高频触发 KeyStore IPC，且主线程每秒销毁重建隐藏首页按钮。
+   - **修复**：增加内存缓存并跳过不可见面板刷新，第 2~4 轮投屏期间 `Davey` 与 KeyStore 报错均降为 0。
+3. **120Hz 高刷手机帧率与 VBR 码率突发冲爆 2.4GHz 带宽（已修复并实机验证）**：
+   - **现象**：第 2 轮输出达 `60.5 FPS / 9.14 Mbps`，第 3 轮锁 30FPS 后 VBR 拖动高德仍突发 `11~18.9 Mbps` 引起间歇卡顿。
+   - **修复**：设置 `KEY_MAX_FPS_TO_ENCODER` + `BITRATE_MODE_CBR` + `KEY_I_FRAME_INTERVAL = 3`，1080p 封顶 `4.5 Mbps CBR`。
+4. **控制/数据双通道乱序导致 720p 旋转后偶发 `dec=0.0` 冻屏（已修复并实机验证）**：
+   - **修复**：手机端每次 IDR 前附带最新 SPS/PPS，车机端仅由数据流内字节变化的新 SPS/PPS 单线程触发单次解码器重建（实测 1080p 旋转重建 `531ms`，0 报错）。
+5. **Android 16（OriginOS）息屏自动撤销 `MediaProjection`（平台硬边界）**：
+   - **实测现象**：按下息屏键后系统比 `ACTION_SCREEN_OFF` 早 ~200ms 即回调 `MediaProjection.Callback.onStop()` 撤销授权；按安全红线不绕过，车机端已改为明确提示用户亮屏后重新点击开始投屏。
+6. **物理屏录屏无法独立横屏（方案 A 平台边界）**：
+   - 手机端新增基于标准 `SYSTEM_ALERT_WINDOW` 的可选「投屏锁定横屏」开关，可实现开播直接横屏显示高德，但会连同手机物理屏一起锁定横屏（停止投屏自动恢复）；若要“手机保持竖屏、车机独立横屏”，需独立虚拟屏能力。
+7. **2024 款艾瑞泽8 `mcarplay v0.1.9` 开箱直连受阻（2026-12-19 实车日志实锤）**：
+   - 车机 `bse_rfcomm` 要求同一条 SDP 记录同时包含 `0x1101 (SerialPort)` 与 `iAP2 UUID`，Android 公开 RFCOMM API 无法同时写入导致车机蓝牙 iAP2 回连失败；Wi-Fi 侧车机虽主动发出 4 次 `GET /ctrl-int/1/connect` 并开启 `onNotifyCPReadyToAuth`，但 `mcarplay v0.1.9` 因未过蓝牙执行 `INVITE_IGNORE_UNOWNED` 忽略，尚未进入 `pair-verify` 实测。
+8. **跨设备端到端延迟**：目前未做跨设备时钟同步，车机界面严格标注「网络 RTT（非端到端）」，不得将 RTT 等同于端到端画面延迟。

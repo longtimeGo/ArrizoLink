@@ -48,7 +48,14 @@
   - **硬解优先模式（`preferHardware=true`）**：解码器 `OMX.vpu.video_decoder.avc`（`hw=true`），素材 `640×360`，渲染 `45/45` 帧，耗时 `2912ms`，`success=true`
   - **默认解码模式（`preferHardware=false`）**：解码器 `OMX.vpu.video_decoder.avc`（`hw=true`），素材 `640×360`（由本机 `OMX.vpu.video_encoder.avc` 自生成），渲染 `45/45` 帧，耗时 `2882ms`（报告导出时重测为 `2799ms`），`success=true`
   - 两种模式均完整验证了 `MediaCodec` 创建、配置、启动、解码渲染到 `SurfaceView`（可见动态彩条与帧号）、正常停止与资源释放
-  - **重要边界声明**：上述本地 640×360 短序列实测**不能证明**车机具备 720p 或 1080p 持续 30FPS 实时网络解码能力，该能力需在 P03 实机压测验证
+  - **实时 H.264 网络视频解码实测（2026-12-19 P03 实机验证通过）**：
+  - 360p / 480p / 720p / 1080p 均通过 `OMX.vpu.video_decoder.avc` 硬解直出 `SurfaceView` 跑通（0 解码错误，0 主线程 Davey 卡顿）：
+    - **720p（`1280×592`）**：首帧 `646ms`，实测动图 `27.8 ~ 32.7 FPS`（静止省流 6 FPS），单帧硬解 `5.1 ~ 9.9ms`。
+    - **1080p（`1920×880`）**：首帧 `550ms`，实测动图 `29.0 ~ 30.0 FPS`，单帧硬解 `8.0 ~ 9.1ms`，切横屏单次硬解重建耗时约 `531ms`。
+  - 投屏期间实测车机内存 Total PSS 为 `59.0 ~ 72.6 MB`（Swap `0 KB`）；挂 R 档倒车影像接管与切回 P 档焦点恢复后自动补发 IDR 关键帧恢复正常（无断流、无重建）。
+- **原厂无线 CarPlay 协议行为实测（2026-12-19 只读日志观察）**：
+  - 车机 `wlan1` 承载原厂 CarPlay 热点（`192.168.33.1/24`），`CarPlayCommService` 使用 `AirPlay/450.14` 与 mDNS 发现 `_carplay-ctrl._tcp`。
+  - 车机蓝牙 `bse_rfcomm` 回连 iAP2 时发送联合 SDP 搜索条件 `[0x1101 (SerialPort), 00000000-deca-fade-deca-deafdecacafe]`，要求单条 SDP 记录同时包含两个 UUID。
 - **应用安装、启动与交互验证**：
   - `com.arrizolink.headunit`（已统一升级版本标识为 `0.2.1-p02.1`，`minSdk=29`，`targetSdk=36`）安装与启动成功，P01 冷启动耗时 `2414ms`
   - 车机日间与夜间主题均已有正常渲染截图
@@ -75,7 +82,7 @@
 
 - [ ] 原厂功能兼容性实机检查结果（原厂无线 CarPlay、蓝牙、车辆设置、空调、倒车影像等，以用户另行提供的实机检查结果为准）
 - [ ] 车机开启 Wi-Fi / 热点或连接手机热点时的实际网卡列表、IPv4 地址、频段、TCP 端口可达性、带宽与 RTT（P02）
-- [ ] 车机端 720p / 1080p 持续 30FPS 实时 H.264 网络解码延迟、帧率稳定性及双核 Cortex-A55 负载/发热表现（P03）
+- [x] 车机端 720p / 1080p 持续 30FPS 实时 H.264 网络解码帧率与内存表现（已于 2026-12-19 P03 实机验证通过，30~60 分钟长时温升仍待专项烤机）
 - [ ] 车机端音频焦点（`AudioFocus`）与原厂媒体/导航播报的混音或打断行为（P04）
 
 ---
@@ -110,8 +117,8 @@
 ### 2.2 待验证信息（Pending Verification）
 
 - [ ] 手机与车机在局域网直连（车机热点或手机热点）下的 TCP 建连与并发蜂窝上网表现（P02）
-- [ ] `c2.qti.avc.encoder` 结合 `MediaProjection + VirtualDisplay` 的实际编码延迟与稳定性（P03）
-- [ ] Android 16（API 36）下 `MediaProjection` 授权弹窗（整屏 vs 单应用）与前台服务保活表现（P03）
+- [x] `c2.qti.avc.encoder` 结合 `MediaProjection + VirtualDisplay` 的实际编码稳定性（2026-12-19 已验证：需设 `KEY_MAX_FPS_TO_ENCODER` 锁帧与 `CBR` 防止高刷 60fps / 18Mbps 突发；Android 16 旋转必须复用单个 `VirtualDisplay` 通过 `resize + setSurface` 重建编码器）
+- [x] Android 16（API 36）下 `MediaProjection` 授权与息屏行为（2026-12-19 已验证：息屏时系统在 `ACTION_SCREEN_OFF` 前 ~200ms 触发 `Callback.onStop()` 撤销授权；Shizuku `13.6.0` 通过 USB ADB 正常启动且 `CarInputClient ping=true`）
 - [ ] `AccessibilityService` 手势注入（`dispatchGesture`）与 `AudioPlaybackCapture` 实际表现（P04）
 
 ---

@@ -61,6 +61,7 @@ class ScreenVideoEncoder(
     private val sequenceGen = AtomicInteger(1)
     private val encodedFramesTotal = AtomicLong(0L)
     private val keyFramesTotal = AtomicLong(0L)
+    private val pipelineLock = Any()
 
     @Volatile private var encoder: MediaCodec? = null
     @Volatile private var inputSurface: Surface? = null
@@ -71,8 +72,11 @@ class ScreenVideoEncoder(
     @Volatile private var currentHeight: Int = 0
     @Volatile private var startElapsedMs: Long = 0L
 
-    private var lastSourceW = 0
-    private var lastSourceH = 0
+    @Volatile private var lastSourceW = 0
+    @Volatile private var lastSourceH = 0
+    @Volatile private var lastPipelineSetupMs = 0L
+    // 缓存当前分辨率对应的最新 SPS/PPS，在每个 IDR 关键帧前附带下发，彻底消除控制/数据双通道乱序导致车机缺 CSD 冻屏
+    @Volatile private var latestConfigData: ByteArray? = null
     private var displayListenerRegistered = false
 
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -81,9 +85,12 @@ class ScreenVideoEncoder(
         override fun onDisplayChanged(displayId: Int) {
             if (!running.get()) return
             val (w, h, _) = readRealDisplayMetrics()
-            if ((w != lastSourceW || h != lastSourceH) && w > 0 && h > 0) {
-                AppLog.info("VideoEnc", "检测到手机屏幕尺寸/方向变化: ${lastSourceW}x${lastSourceH} -> ${w}x${h}，触发编码重建")
-                restartRequested.set(true)
+            if (w <= 0 || h <= 0) return
+            // 启动初期尺寸未初始化时不误触发；同一次旋转只触发一次重建请求，避免重复刷屏
+            if (lastSourceW > 0 && lastSourceH > 0 && (w != lastSourceW || h != lastSourceH)) {
+                if (restartRequested.compareAndSet(false, true)) {
+                    AppLog.info("VideoEnc", "检测到手机屏幕尺寸/方向变化: ${lastSourceW}x${lastSourceH} -> ${w}x${h}，复用 VirtualDisplay 重建编码器")
+                }
             }
         }
     }
@@ -115,7 +122,7 @@ class ScreenVideoEncoder(
     fun stop() {
         if (!running.getAndSet(false)) return
         unregisterDisplayListener()
-        releasePipeline()
+        releaseAllResources()
         try {
             encodeThread?.join(1_500L)
         } catch (_: InterruptedException) {
@@ -125,120 +132,167 @@ class ScreenVideoEncoder(
     }
 
     private fun runEncodeLoop() {
-        while (running.get()) {
-            restartRequested.set(false)
-            if (!setupPipeline()) {
-                running.set(false)
-                return
-            }
-
-            val codec = encoder ?: break
-            val bufferInfo = MediaCodec.BufferInfo()
-            var statWinStartMs = SystemClock.elapsedRealtime()
-            var statWinFrames = 0
-            var statWinBytes = 0L
-            var statWinEncodeUs = 0L
-
-            try {
-                while (running.get() && !restartRequested.get()) {
-                    val pollStartNs = SystemClock.elapsedRealtimeNanos()
-                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, 25_000L)
-                    when {
-                        outIdx >= 0 -> {
-                            val outBuf = codec.getOutputBuffer(outIdx)
-                            if (outBuf != null && bufferInfo.size > 0) {
-                                outBuf.position(bufferInfo.offset)
-                                outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                                val raw = ByteArray(bufferInfo.size)
-                                outBuf.get(raw)
-                                val annexB = H264AnnexBHelper.ensureAnnexBStartCode(raw)
-                                val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
-                                val isKey = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
-                                val frameType = when {
-                                    isConfig -> DataFrameType.VIDEO_CONFIG_DATA
-                                    isKey -> DataFrameType.VIDEO_FRAME_IDR
-                                    else -> DataFrameType.VIDEO_FRAME_DELTA
-                                }
-                                if (!isConfig) {
-                                    encodedFramesTotal.incrementAndGet()
-                                    statWinFrames++
-                                    if (isKey) keyFramesTotal.incrementAndGet()
-                                }
-                                statWinBytes += annexB.size
-                                val encUs = (SystemClock.elapsedRealtimeNanos() - pollStartNs) / 1000L
-                                statWinEncodeUs += encUs
-
-                                onFrameEncoded(
-                                    VideoFramePacket(
-                                        streamId = streamId,
-                                        frameType = frameType,
-                                        sequence = sequenceGen.getAndIncrement(),
-                                        ptsUs = bufferInfo.presentationTimeUs,
-                                        data = annexB
-                                    )
-                                )
-                            }
-                            codec.releaseOutputBuffer(outIdx, false)
-                        }
-                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            val fmt = codec.outputFormat
-                            val csd0 = fmt.getByteBuffer("csd-0")
-                            val csd1 = fmt.getByteBuffer("csd-1")
-                            if (csd0 != null) {
-                                val sps = copyByteBuffer(csd0)
-                                val pps = csd1?.let { copyByteBuffer(it) } ?: ByteArray(0)
-                                val combined = ByteArray(sps.size + pps.size)
-                                System.arraycopy(sps, 0, combined, 0, sps.size)
-                                System.arraycopy(pps, 0, combined, sps.size, pps.size)
-                                onFrameEncoded(
-                                    VideoFramePacket(
-                                        streamId = streamId,
-                                        frameType = DataFrameType.VIDEO_CONFIG_DATA,
-                                        sequence = sequenceGen.getAndIncrement(),
-                                        ptsUs = 0L,
-                                        data = combined
-                                    )
-                                )
-                            }
-                        }
+        try {
+            var statReportTicks = 0
+            while (running.get()) {
+                val isRestart = restartRequested.getAndSet(false)
+                if (isRestart) {
+                    // 等待系统旋转动画与多次 onDisplayChanged 回调收敛后再重建一次
+                    try {
+                        Thread.sleep(180L)
+                    } catch (_: InterruptedException) {
+                        break
                     }
-
-                    val nowMs = SystemClock.elapsedRealtime()
-                    val winMs = nowMs - statWinStartMs
-                    if (winMs >= 1_000L) {
-                        val fps = statWinFrames * 1000.0 / winMs
-                        val mbps = (statWinBytes * 8.0) / (winMs / 1000.0) / 1_000_000.0
-                        val avgEncMs = if (statWinFrames > 0) (statWinEncodeUs / 1000.0) / statWinFrames else 0.0
-                        onStatsUpdated(
-                            MobileVideoStats(
-                                encoderName = encoderName,
-                                width = currentWidth,
-                                height = currentHeight,
-                                targetFps = preset.fps,
-                                targetBitrateBps = preset.bitrateBps,
-                                actualFps = fps,
-                                actualSendBitrateMbps = mbps,
-                                avgEncodeMs = avgEncMs,
-                                encodedFrames = encodedFramesTotal.get(),
-                                keyFrameCount = keyFramesTotal.get(),
-                                streamingDurationSec = (nowMs - startElapsedMs) / 1000L
-                            )
-                        )
-                        statWinStartMs = nowMs
-                        statWinFrames = 0
-                        statWinBytes = 0L
-                        statWinEncodeUs = 0L
-                    }
+                    if (!running.get()) break
+                    restartRequested.set(false)
                 }
-            } catch (e: Exception) {
-                if (running.get() && !restartRequested.get()) {
-                    AppLog.error("VideoEnc", "H.264 硬件编码运行异常", e)
-                    onFatalError("硬件编码异常: ${e.message}")
+
+                if (!setupPipeline()) {
                     running.set(false)
+                    return
                 }
-            } finally {
-                releasePipeline()
+
+                val codec = encoder ?: break
+                val bufferInfo = MediaCodec.BufferInfo()
+                var statWinStartMs = SystemClock.elapsedRealtime()
+                var statWinFrames = 0
+                var statWinBytes = 0L
+                var statWinEncodeUs = 0L
+
+                try {
+                    while (running.get() && !restartRequested.get()) {
+                        val pollStartNs = SystemClock.elapsedRealtimeNanos()
+                        val outIdx = codec.dequeueOutputBuffer(bufferInfo, 25_000L)
+                        when {
+                            outIdx >= 0 -> {
+                                val outBuf = codec.getOutputBuffer(outIdx)
+                                if (outBuf != null && bufferInfo.size > 0) {
+                                    outBuf.position(bufferInfo.offset)
+                                    outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                                    val raw = ByteArray(bufferInfo.size)
+                                    outBuf.get(raw)
+                                    val annexB = H264AnnexBHelper.ensureAnnexBStartCode(raw)
+                                    val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                                    val isKey = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                                    val frameType = when {
+                                        isConfig -> DataFrameType.VIDEO_CONFIG_DATA
+                                        isKey -> DataFrameType.VIDEO_FRAME_IDR
+                                        else -> DataFrameType.VIDEO_FRAME_DELTA
+                                    }
+                                    if (isConfig) {
+                                        latestConfigData = annexB
+                                    } else {
+                                        encodedFramesTotal.incrementAndGet()
+                                        statWinFrames++
+                                        if (isKey) {
+                                            keyFramesTotal.incrementAndGet()
+                                            // 在每个 IDR 关键帧前附带下发一次最新 SPS/PPS（约 31B），确保旋转/恢复零冻屏
+                                            latestConfigData?.let { csd ->
+                                                onFrameEncoded(
+                                                    VideoFramePacket(
+                                                        streamId = streamId,
+                                                        frameType = DataFrameType.VIDEO_CONFIG_DATA,
+                                                        sequence = sequenceGen.getAndIncrement(),
+                                                        ptsUs = 0L,
+                                                        data = csd
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                    statWinBytes += annexB.size
+                                    val encUs = (SystemClock.elapsedRealtimeNanos() - pollStartNs) / 1000L
+                                    statWinEncodeUs += encUs
+
+                                    onFrameEncoded(
+                                        VideoFramePacket(
+                                            streamId = streamId,
+                                            frameType = frameType,
+                                            sequence = sequenceGen.getAndIncrement(),
+                                            ptsUs = bufferInfo.presentationTimeUs,
+                                            data = annexB
+                                        )
+                                    )
+                                }
+                                codec.releaseOutputBuffer(outIdx, false)
+                            }
+                            outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                val fmt = codec.outputFormat
+                                val csd0 = fmt.getByteBuffer("csd-0")
+                                val csd1 = fmt.getByteBuffer("csd-1")
+                                if (csd0 != null) {
+                                    val sps = copyByteBuffer(csd0)
+                                    val pps = csd1?.let { copyByteBuffer(it) } ?: ByteArray(0)
+                                    val combined = ByteArray(sps.size + pps.size)
+                                    System.arraycopy(sps, 0, combined, 0, sps.size)
+                                    System.arraycopy(pps, 0, combined, sps.size, pps.size)
+                                    latestConfigData = combined
+                                    onFrameEncoded(
+                                        VideoFramePacket(
+                                            streamId = streamId,
+                                            frameType = DataFrameType.VIDEO_CONFIG_DATA,
+                                            sequence = sequenceGen.getAndIncrement(),
+                                            ptsUs = 0L,
+                                            data = combined
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        val nowMs = SystemClock.elapsedRealtime()
+                        val winMs = nowMs - statWinStartMs
+                        if (winMs >= 1_000L) {
+                            val fps = statWinFrames * 1000.0 / winMs
+                            val mbps = (statWinBytes * 8.0) / (winMs / 1000.0) / 1_000_000.0
+                            val avgEncMs = if (statWinFrames > 0) (statWinEncodeUs / 1000.0) / statWinFrames else 0.0
+                            onStatsUpdated(
+                                MobileVideoStats(
+                                    encoderName = encoderName,
+                                    width = currentWidth,
+                                    height = currentHeight,
+                                    targetFps = preset.fps,
+                                    targetBitrateBps = preset.bitrateBps,
+                                    actualFps = fps,
+                                    actualSendBitrateMbps = mbps,
+                                    avgEncodeMs = avgEncMs,
+                                    encodedFrames = encodedFramesTotal.get(),
+                                    keyFrameCount = keyFramesTotal.get(),
+                                    streamingDurationSec = (nowMs - startElapsedMs) / 1000L
+                                )
+                            )
+                            statReportTicks++
+                            if (statReportTicks % 5 == 0) {
+                                AppLog.info(
+                                    "VideoEnc",
+                                    String.format(
+                                        java.util.Locale.US,
+                                        "编码统计 %dx%d | fps=%.1f/%d | bitrate=%.2fMbps | frames=%d | idr=%d",
+                                        currentWidth, currentHeight, fps, preset.fps, mbps,
+                                        encodedFramesTotal.get(), keyFramesTotal.get()
+                                    )
+                                )
+                            }
+                            statWinStartMs = nowMs
+                            statWinFrames = 0
+                            statWinBytes = 0L
+                            statWinEncodeUs = 0L
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (running.get() && !restartRequested.get()) {
+                        AppLog.error("VideoEnc", "H.264 硬件编码运行异常", e)
+                        onFatalError("硬件编码异常: ${e.message}")
+                        running.set(false)
+                    }
+                } finally {
+                    // 仅释放编码器与输入 Surface，保留 VirtualDisplay 供旋转重建时 resize + setSurface 复用
+                    // （Android 14/15/16 严禁对同一 MediaProjection 多次调用 createVirtualDisplay）
+                    releaseEncoderOnly()
+                }
             }
+        } finally {
+            releaseAllResources()
         }
     }
 
@@ -270,8 +324,15 @@ class ScreenVideoEncoder(
         }
 
         return try {
+            latestConfigData = null
+            // 2.4GHz 热点实测上限 ~6Mbps：1080p 采用 4.5Mbps CBR 封顶，避免高通 VBR 拖动突发 11~18Mbps 堵死链路
+            val effectiveBitrateBps = if (preset == VideoPreset.P1080) {
+                minOf(preset.bitrateBps, 4_500_000)
+            } else {
+                preset.bitrateBps
+            }
             val codec = MediaCodec.createByCodecName(hwInfo.name)
-            val configured = configureEncoderLowLatency(codec, targetW, targetH, preset.fps, preset.bitrateBps)
+            val configured = configureEncoderLowLatency(codec, targetW, targetH, preset.fps, effectiveBitrateBps)
             if (!configured) {
                 codec.release()
                 onFatalError("硬件编码器 ${hwInfo.name} 配置失败 (${targetW}x${targetH})")
@@ -280,16 +341,27 @@ class ScreenVideoEncoder(
             val surface = codec.createInputSurface()
             codec.start()
 
-            val vd = mediaProjection.createVirtualDisplay(
-                "ArrizoLinkCast",
-                targetW,
-                targetH,
-                dpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                surface,
-                null,
-                null
-            )
+            // Android 14/15/16 严禁同一 MediaProjection 多次 createVirtualDisplay：
+            // 首次创建 VirtualDisplay，后续横竖屏旋转重建编码器时直接 resize + setSurface 复用。
+            val vd = synchronized(pipelineLock) {
+                val existing = virtualDisplay
+                if (existing == null) {
+                    mediaProjection.createVirtualDisplay(
+                        "ArrizoLinkCast",
+                        targetW,
+                        targetH,
+                        dpi,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                        surface,
+                        null,
+                        null
+                    ).also { virtualDisplay = it }
+                } else {
+                    existing.resize(targetW, targetH, dpi)
+                    existing.surface = surface
+                    existing
+                }
+            }
 
             encoder = codec
             inputSurface = surface
@@ -297,10 +369,11 @@ class ScreenVideoEncoder(
             encoderName = hwInfo.name
             currentWidth = targetW
             currentHeight = targetH
+            lastPipelineSetupMs = SystemClock.elapsedRealtime()
 
             AppLog.info(
                 "VideoEnc",
-                "H.264 硬件编码启动成功: encoder=$encoderName, size=${targetW}x${targetH}, fps=${preset.fps}, bitrate=${preset.bitrateBps / 1000}kbps, streamId=$streamId"
+                "H.264 硬件编码启动成功: encoder=$encoderName, size=${targetW}x${targetH}, fps=${preset.fps}, bitrate=${effectiveBitrateBps / 1000}kbps(CBR), streamId=$streamId"
             )
             onConfigReady(
                 VideoStreamConfig(
@@ -308,14 +381,14 @@ class ScreenVideoEncoder(
                     width = targetW,
                     height = targetH,
                     fps = preset.fps,
-                    bitrateBps = preset.bitrateBps,
+                    bitrateBps = effectiveBitrateBps,
                     encoderName = encoderName
                 )
             )
             true
         } catch (e: Exception) {
             AppLog.error("VideoEnc", "初始化硬件编码器/VirtualDisplay 失败", e)
-            releasePipeline()
+            releaseAllResources()
             onFatalError("启动硬件编码失败: ${e.message}")
             false
         }
@@ -332,9 +405,13 @@ class ScreenVideoEncoder(
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-            setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+            // 3 秒 GOP 配合按需 IDR 请求，显著降低地图拖动时的码率突发峰值
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
+            // 无线 2.4GHz 优先使用 CBR 恒定码率，防止高通 VBR 突发 10~18Mbps 堵塞 TCP
+            setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+            // 关键：限制 VirtualDisplay 输入帧率，避免 90/120Hz 高刷手机向编码器灌入 60fps 导致码率飙升冲爆 2.4GHz 带宽
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps.toFloat())
                 setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -345,12 +422,15 @@ class ScreenVideoEncoder(
             codec.configure(baseFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             true
         } catch (e: Exception) {
-            AppLog.warn("VideoEnc", "低延迟扩展参数不被编码器接受，回退基础硬编参数: ${e.message}")
+            AppLog.warn("VideoEnc", "CBR/低延迟扩展参数不被编码器接受，回退基础硬编参数: ${e.message}")
             val fallbackFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps.toFloat())
+                }
             }
             try {
                 codec.configure(fallbackFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -413,25 +493,57 @@ class ScreenVideoEncoder(
         }
     }
 
-    private fun releasePipeline() {
-        try {
-            virtualDisplay?.release()
-        } catch (_: Exception) {
+    /**
+     * 仅停止并释放 MediaCodec 与旧 InputSurface，解绑但不销毁 VirtualDisplay，
+     * 供横竖屏切换时通过 resize + setSurface 无缝重建编码管线。
+     */
+    private fun releaseEncoderOnly() {
+        synchronized(pipelineLock) {
+            try {
+                virtualDisplay?.surface = null
+            } catch (_: Exception) {
+            }
+            try {
+                encoder?.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                encoder?.release()
+            } catch (_: Exception) {
+            }
+            encoder = null
+            try {
+                inputSurface?.release()
+            } catch (_: Exception) {
+            }
+            inputSurface = null
         }
-        virtualDisplay = null
-        try {
-            encoder?.stop()
-        } catch (_: Exception) {
+    }
+
+    /**
+     * 会话彻底结束时释放全部采集与编码资源（含 VirtualDisplay）。
+     */
+    private fun releaseAllResources() {
+        synchronized(pipelineLock) {
+            try {
+                virtualDisplay?.release()
+            } catch (_: Exception) {
+            }
+            virtualDisplay = null
+            try {
+                encoder?.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                encoder?.release()
+            } catch (_: Exception) {
+            }
+            encoder = null
+            try {
+                inputSurface?.release()
+            } catch (_: Exception) {
+            }
+            inputSurface = null
         }
-        try {
-            encoder?.release()
-        } catch (_: Exception) {
-        }
-        encoder = null
-        try {
-            inputSurface?.release()
-        } catch (_: Exception) {
-        }
-        inputSurface = null
     }
 }

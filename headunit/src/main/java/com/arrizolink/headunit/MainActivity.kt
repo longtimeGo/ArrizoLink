@@ -99,6 +99,8 @@ class MainActivity : AppCompatActivity() {
     private var showCastStatsOverlay = true
     private var lastVideoWidth = 0
     private var lastVideoHeight = 0
+    // 缓存已渲染的发现设备签名，避免每秒视频统计回调重复销毁/重建首页按钮导致主线程 Davey 卡顿
+    private var lastRenderedDiscoveryKey: String = ""
 
     private lateinit var tvWindowBadge: TextView
     private lateinit var tvHeadunitConnectionStatus: TextView
@@ -200,8 +202,11 @@ class MainActivity : AppCompatActivity() {
 
         AppLog.setListener { text ->
             runOnUiThread {
-                tvLogContent.text = text
-                scrollLogs.post { scrollLogs.fullScroll(View.FOCUS_DOWN) }
+                // 仅在日志页可见时刷新长文本，避免投屏期间在主线程频繁排版整页日志
+                if (panelLogs.visibility == View.VISIBLE) {
+                    tvLogContent.text = text
+                    scrollLogs.post { scrollLogs.fullScroll(View.FOCUS_DOWN) }
+                }
             }
         }
         AppLog.info("App", "ArrizoLink 车机端启动 (${BuildConfig.VERSION_NAME}, P03)")
@@ -252,6 +257,10 @@ class MainActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         recordLifecycleEvent("WindowFocus(hasFocus=$hasFocus)")
+        // 原厂弹窗/倒车影像/启动发动机提示退出后窗口重获焦点时，主动请求一帧 IDR 防止短暂花屏
+        if (hasFocus && latestClientSnapshot.videoState == VideoSessionState.STREAMING) {
+            commClient.requestKeyFrame("车机窗口焦点恢复")
+        }
     }
 
     override fun onDestroy() {
@@ -405,14 +414,21 @@ class MainActivity : AppCompatActivity() {
                 btn.setTextColor(primaryText)
             }
         }
-        if (index == 1) {
-            castVideoContainer.post { applyCastAspectRatio() }
+        when (index) {
+            0 -> renderClientState(latestClientSnapshot)
+            1 -> castVideoContainer.post { applyCastAspectRatio() }
+            2 -> tvHuPerfReport.text = buildPerfReportText()
+            4 -> {
+                tvLogContent.text = AppLog.getAllText()
+                scrollLogs.post { scrollLogs.fullScroll(View.FOCUS_DOWN) }
+            }
         }
     }
 
     private fun setupCastSurface() {
         castVideoContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            applyCastAspectRatio()
+            // 通过 post 调整 SurfaceView 尺寸，避免在 layout 阶段同步触发二次 requestLayout 警告
+            castSurfaceView.post { applyCastAspectRatio() }
         }
         castSurfaceView.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
@@ -571,6 +587,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnClearTrustedMobiles).setOnClickListener {
             commClient.disconnect(manual = true)
             securityStore.clearAll()
+            lastRenderedDiscoveryKey = ""
             AppLog.info("Security", "已删除车机端全部已配对手机记录")
             renderClientState(latestClientSnapshot)
             Toast.makeText(this, "已清除配对记录", Toast.LENGTH_SHORT).show()
@@ -714,51 +731,62 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderClientState(s: ClientSnapshot) {
-        val durSec = if (s.state == ConnectionState.CONNECTED && s.connectedSinceElapsedMs > 0L) {
-            (SystemClock.elapsedRealtime() - s.connectedSinceElapsedMs) / 1000L
-        } else 0L
-        val hbAgo = if (s.lastHeartbeatMs > 0L && s.state == ConnectionState.CONNECTED) {
-            "${(SystemClock.elapsedRealtime() - s.lastHeartbeatMs) / 1000L}s 前"
-        } else "-"
+        // 投屏页可见时跳过隐藏首页的重绘与布局，避免在双核车机上引发主线程掉帧
+        if (panelHome.visibility == View.VISIBLE) {
+            val durSec = if (s.state == ConnectionState.CONNECTED && s.connectedSinceElapsedMs > 0L) {
+                (SystemClock.elapsedRealtime() - s.connectedSinceElapsedMs) / 1000L
+            } else 0L
+            val hbAgo = if (s.lastHeartbeatMs > 0L && s.state == ConnectionState.CONNECTED) {
+                "${(SystemClock.elapsedRealtime() - s.lastHeartbeatMs) / 1000L}s 前"
+            } else "-"
 
-        tvHeadunitConnectionStatus.text = buildString {
-            appendLine("连接状态：${s.state.displayName}（配对状态：${if (s.paired) "已配对" else "未配对"}）")
-            appendLine("目标手机：${s.serverDeviceName ?: "未指定"} (${s.targetHost.ifBlank { "-" }}:${s.targetControlPort})")
-            appendLine("连接时长：${durSec}s | 当前 RTT：${String.format(Locale.US, "%.1f", s.lastRttMs)} ms | 心跳：$hbAgo")
-            append("实时速率：发送 ${String.format(Locale.US, "%.2f", s.currentSendMbps)} Mbps / 接收 ${String.format(Locale.US, "%.2f", s.currentRecvMbps)} Mbps")
-            if (!s.lastError.isNullOrBlank()) {
-                append("\n提示/错误：${s.lastError}")
-            }
-        }
-
-        if (s.discoveryHint.isNotBlank()) {
-            tvDiscoveryHint.text = s.discoveryHint
-        }
-
-        containerDiscoveredDevices.removeAllViews()
-        for (dev in s.discoveredDevices) {
-            val isPaired = securityStore.findByDeviceId(dev.deviceId) != null
-            val btn = Button(this).apply {
-                text = "${dev.deviceName} | ${dev.hostAddress}:${dev.controlPort} | v${dev.protocolVersion} | ${if (isPaired) "已配对" else "未配对"}"
-                textSize = 14f
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-                setBackgroundResource(R.drawable.bg_button_secondary)
-                setPadding(18, 12, 18, 12)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = 8 }
-                setOnClickListener {
-                    etPhoneIp.setText(dev.hostAddress)
-                    etPhonePort.setText(dev.controlPort.toString())
-                    Toast.makeText(this@MainActivity, "已填入 ${dev.deviceName} (${dev.hostAddress})", Toast.LENGTH_SHORT).show()
+            tvHeadunitConnectionStatus.text = buildString {
+                appendLine("连接状态：${s.state.displayName}（配对状态：${if (s.paired) "已配对" else "未配对"}）")
+                appendLine("目标手机：${s.serverDeviceName ?: "未指定"} (${s.targetHost.ifBlank { "-" }}:${s.targetControlPort})")
+                appendLine("连接时长：${durSec}s | 当前 RTT：${String.format(Locale.US, "%.1f", s.lastRttMs)} ms | 心跳：$hbAgo")
+                append("实时速率：发送 ${String.format(Locale.US, "%.2f", s.currentSendMbps)} Mbps / 接收 ${String.format(Locale.US, "%.2f", s.currentRecvMbps)} Mbps")
+                if (!s.lastError.isNullOrBlank()) {
+                    append("\n提示/错误：${s.lastError}")
                 }
             }
-            containerDiscoveredDevices.addView(btn)
+
+            if (s.discoveryHint.isNotBlank()) {
+                tvDiscoveryHint.text = s.discoveryHint
+            }
+
+            // 仅在发现设备或配对状态真正变化时重建设备列表按钮
+            val discoveryKey = s.discoveredDevices.joinToString("|") { dev ->
+                val isPaired = securityStore.findByDeviceId(dev.deviceId) != null
+                "${dev.deviceId}:${dev.hostAddress}:${dev.controlPort}:${dev.deviceName}:$isPaired"
+            }
+            if (discoveryKey != lastRenderedDiscoveryKey) {
+                lastRenderedDiscoveryKey = discoveryKey
+                containerDiscoveredDevices.removeAllViews()
+                for (dev in s.discoveredDevices) {
+                    val isPaired = securityStore.findByDeviceId(dev.deviceId) != null
+                    val btn = Button(this).apply {
+                        text = "${dev.deviceName} | ${dev.hostAddress}:${dev.controlPort} | v${dev.protocolVersion} | ${if (isPaired) "已配对" else "未配对"}"
+                        textSize = 14f
+                        setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                        setBackgroundResource(R.drawable.bg_button_secondary)
+                        setPadding(18, 12, 18, 12)
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = 8 }
+                        setOnClickListener {
+                            etPhoneIp.setText(dev.hostAddress)
+                            etPhonePort.setText(dev.controlPort.toString())
+                            Toast.makeText(this@MainActivity, "已填入 ${dev.deviceName} (${dev.hostAddress})", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    containerDiscoveredDevices.addView(btn)
+                }
+            }
         }
 
-        // 仅在通信测试页可见或测试结束时更新长报告文本，减少 3 秒心跳导致的无意义 UI 刷新
-        if (panelPerfTest.visibility == View.VISIBLE || s.lastSpeedTestResult != null) {
+        // 仅在通信测试页可见时更新长报告文本，减少高频视频/心跳回调带来的无意义主线程刷新
+        if (panelPerfTest.visibility == View.VISIBLE) {
             tvHuPerfReport.text = buildPerfReportText()
         }
         renderCastUi(s)
@@ -786,6 +814,7 @@ class MainActivity : AppCompatActivity() {
                 s.videoState == VideoSessionState.PAUSED -> "手机已息屏或暂停采集\n解锁亮屏后画面将自动恢复"
                 s.videoState == VideoSessionState.ERROR -> "投屏中断或解码异常\n${s.videoNotice ?: ""}"
                 s.videoState == VideoSessionState.STARTING -> "正在接收 SPS/PPS 与首帧关键帧..."
+                s.videoNotice?.contains("撤销") == true -> "手机息屏或系统已停止录屏授权\n解锁亮屏后请在手机端重新点击「开始投屏」"
                 else -> "等待手机端画面...\n请在已连接的手机上点击「开始投屏」"
             }
         }

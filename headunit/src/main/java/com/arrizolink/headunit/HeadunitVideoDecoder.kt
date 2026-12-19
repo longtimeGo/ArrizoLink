@@ -57,6 +57,11 @@ class HeadunitVideoDecoder(
     private var cachedSps: ByteArray? = null
     @Volatile
     private var cachedPps: ByteArray? = null
+    // 记录当前运行中解码器已配置的 SPS/PPS，仅在数据流内出现新 CSD 时才重建解码器，避免与控制通道乱序冲突
+    @Volatile
+    private var configuredSps: ByteArray? = null
+    @Volatile
+    private var configuredPps: ByteArray? = null
     @Volatile
     private var codec: MediaCodec? = null
     @Volatile
@@ -71,6 +76,10 @@ class HeadunitVideoDecoder(
     private var actualOutputHeight: Int = 0
     @Volatile
     private var waitingForIdrAfterReset = true
+    // 由外部控制/UI线程置位，交由解码单线程统一安全重置 MediaCodec，杜绝跨线程释放触发 IllegalStateException
+    private val pendingCodecReset = AtomicBoolean(false)
+    private val pendingClearCsd = AtomicBoolean(false)
+    private val pendingClearQueue = AtomicBoolean(false)
 
     private var workerThread: Thread? = null
 
@@ -78,12 +87,24 @@ class HeadunitVideoDecoder(
     private val rxBytesWindow = AtomicLong(0L)
     private val decodeErrorCount = AtomicLong(0L)
     private val totalRendered = AtomicLong(0L)
+    @Volatile
+    private var sessionStartElapsedMs: Long = 0L
+    @Volatile
+    private var firstFrameLogged = false
 
     fun startSession(streamId: Int) {
         activeStreamId = streamId
         cachedSps = null
         cachedPps = null
+        configuredSps = null
+        configuredPps = null
         waitingForIdrAfterReset = true
+        pendingCodecReset.set(false)
+        pendingClearCsd.set(false)
+        pendingClearQueue.set(false)
+        sessionStartElapsedMs = SystemClock.elapsedRealtime()
+        firstFrameLogged = false
+        totalRendered.set(0L)
         queue.clear()
         releaseCodecLocked()
         if (running.compareAndSet(false, true)) {
@@ -96,9 +117,10 @@ class HeadunitVideoDecoder(
         activeConfig = config
         activeStreamId = config.streamId
         if (prev != null && (prev.width != config.width || prev.height != config.height || prev.streamId != config.streamId)) {
-            AppLog.info("VideoDec", "检测到视频流分辨率/会话变化: ${prev.width}x${prev.height} -> ${config.width}x${config.height}，准备重建解码器")
-            releaseCodecLocked()
-            waitingForIdrAfterReset = true
+            // 仅记录分辨率变更，不主动清空队列或 SPS/PPS：
+            // 控制通道(18686)与数据通道(18687)为独立 TCP，到达顺序可能倒挂；
+            // 由数据流内严格保序的新 SPS/PPS 触发单次解码器重建，彻底消除旋转冻屏(dec=0)。
+            AppLog.info("VideoDec", "收到视频流配置变化: ${prev.width}x${prev.height} -> ${config.width}x${config.height}（等待数据流新 SPS/PPS 同步切换）")
         }
         if (actualOutputWidth == 0 && config.width > 0 && config.height > 0) {
             onVideoSizeChanged(config.width, config.height)
@@ -109,7 +131,7 @@ class HeadunitVideoDecoder(
         val changed = activeSurface !== surface
         activeSurface = surface
         if (changed) {
-            releaseCodecLocked()
+            pendingCodecReset.set(true)
             waitingForIdrAfterReset = true
             if (surface != null && surface.isValid && running.get()) {
                 AppLog.info("VideoDec", "投屏 Surface 已就绪/重建，请求关键帧以恢复画面")
@@ -120,7 +142,13 @@ class HeadunitVideoDecoder(
 
     fun detachSurface() {
         activeSurface = null
-        releaseCodecLocked()
+        // Surface 销毁前必须同步解绑，防止系统销毁底层 GraphicBuffer 后解码器继续渲染
+        if (!running.get()) {
+            releaseCodecLocked()
+        } else {
+            pendingCodecReset.set(true)
+            releaseCodecLocked()
+        }
         waitingForIdrAfterReset = true
     }
 
@@ -166,16 +194,44 @@ class HeadunitVideoDecoder(
         var renderedWindow = 0
         var decodeLatencySumMs = 0.0
         var decodeLatencySamples = 0
+        var statLogTicks = 0
 
         while (running.get()) {
-            val pkt = queue.pollBlocking(50L)
+            // 在解码线程内统一处理分辨率变化/Surface 变更触发的安全重置，彻底消除跨线程抢占 MediaCodec 导致的 IllegalStateException
+            if (pendingCodecReset.getAndSet(false)) {
+                releaseCodecLocked()
+                if (pendingClearQueue.getAndSet(false)) {
+                    queue.clear()
+                }
+                if (pendingClearCsd.getAndSet(false)) {
+                    cachedSps = null
+                    cachedPps = null
+                }
+                enqueueTimeByPts.clear()
+                waitingForIdrAfterReset = true
+            }
+
+            // 有活跃硬解器时缩短空队列等待，避免解码输出排空被 50ms 阻塞
+            val pollWaitMs = if (codec != null) 8L else 50L
+            val pkt = queue.pollBlocking(pollWaitMs)
             if (pkt != null) {
                 if (pkt.frameType == DataFrameType.VIDEO_CONFIG_DATA) {
                     val (sps, pps) = H264AnnexBHelper.splitSpsPps(pkt.data)
+                    val spsChanged = sps != null && !sps.contentEquals(configuredSps)
+                    val ppsChanged = pps != null && !pps.contentEquals(configuredPps)
                     if (sps != null) cachedSps = sps
                     if (pps != null) cachedPps = pps
-                    AppLog.info("VideoDec", "收到 SPS/PPS 配置帧 (sps=${sps?.size ?: 0}B, pps=${pps?.size ?: 0}B)")
-                    ensureCodecConfigured()
+                    if (codec == null) {
+                        AppLog.info("VideoDec", "收到 SPS/PPS 配置帧 (sps=${sps?.size ?: 0}B, pps=${pps?.size ?: 0}B)")
+                        ensureCodecConfigured()
+                    } else if (spsChanged || ppsChanged) {
+                        // 数据流内真正出现新分辨率/新参数的 SPS/PPS，单线程内一次性重建解码器
+                        AppLog.info("VideoDec", "检测到流内新 SPS/PPS 变化 (sps=${sps?.size ?: 0}B, pps=${pps?.size ?: 0}B)，单次重建硬解器")
+                        releaseCodecLocked()
+                        enqueueTimeByPts.clear()
+                        waitingForIdrAfterReset = true
+                        ensureCodecConfigured()
+                    }
                 } else {
                     val surface = activeSurface
                     if (surface == null || !surface.isValid) {
@@ -207,7 +263,10 @@ class HeadunitVideoDecoder(
                                         }
                                     }
                                 } catch (e: Exception) {
-                                    handleDecodeFailure("送入解码缓冲区异常: ${e.message}")
+                                    // 若恰逢外部主动重置/解绑 Surface，不算解码异常
+                                    if (!pendingCodecReset.get() && activeSurface?.isValid == true) {
+                                        handleDecodeFailure("送入解码缓冲区异常: ${e.javaClass.simpleName}(${e.message})")
+                                    }
                                 }
                             }
                         }
@@ -217,7 +276,7 @@ class HeadunitVideoDecoder(
 
             // 持续排空解码输出并直接渲染至 Surface
             val c = codec
-            if (c != null) {
+            if (c != null && !pendingCodecReset.get()) {
                 try {
                     var outIdx = c.dequeueOutputBuffer(bufferInfo, 5_000L)
                     while (outIdx >= 0 || outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
@@ -235,13 +294,25 @@ class HeadunitVideoDecoder(
                             c.releaseOutputBuffer(outIdx, render)
                             if (render) {
                                 renderedWindow++
-                                totalRendered.incrementAndGet()
+                                val total = totalRendered.incrementAndGet()
+                                if (!firstFrameLogged) {
+                                    firstFrameLogged = true
+                                    val firstFrameMs = (SystemClock.elapsedRealtime() - sessionStartElapsedMs).coerceAtLeast(0L)
+                                    val vw = if (actualOutputWidth > 0) actualOutputWidth else (activeConfig?.width ?: 0)
+                                    val vh = if (actualOutputHeight > 0) actualOutputHeight else (activeConfig?.height ?: 0)
+                                    AppLog.info(
+                                        "VideoDec",
+                                        "首帧渲染成功: streamId=$activeStreamId, decoder=$codecName, size=${vw}x${vh}, elapsed=${firstFrameMs}ms, frame=$total"
+                                    )
+                                }
                             }
                         }
                         outIdx = c.dequeueOutputBuffer(bufferInfo, 0L)
                     }
                 } catch (e: Exception) {
-                    handleDecodeFailure("解码输出渲染异常: ${e.message}")
+                    if (!pendingCodecReset.get() && activeSurface?.isValid == true) {
+                        handleDecodeFailure("解码输出渲染异常: ${e.javaClass.simpleName}(${e.message})")
+                    }
                 }
             }
 
@@ -251,15 +322,21 @@ class HeadunitVideoDecoder(
                 val rxFrames = rxFrameCountWindow.getAndSet(0L)
                 val rxBytes = rxBytesWindow.getAndSet(0L)
                 val avgDecMs = if (decodeLatencySamples > 0) decodeLatencySumMs / decodeLatencySamples else 0.0
+                val rxFps = rxFrames / winSec
+                val decFps = decodedWindow / winSec
+                val renFps = renderedWindow / winSec
+                val rxMbps = (rxBytes * 8.0) / (winSec * 1_000_000.0)
+                val vw = if (actualOutputWidth > 0) actualOutputWidth else (activeConfig?.width ?: 0)
+                val vh = if (actualOutputHeight > 0) actualOutputHeight else (activeConfig?.height ?: 0)
                 onStatsUpdated(
                     HeadunitVideoStats(
                         decoderName = codecName,
-                        videoWidth = if (actualOutputWidth > 0) actualOutputWidth else (activeConfig?.width ?: 0),
-                        videoHeight = if (actualOutputHeight > 0) actualOutputHeight else (activeConfig?.height ?: 0),
-                        receiveFps = rxFrames / winSec,
-                        decodeFps = decodedWindow / winSec,
-                        renderFps = renderedWindow / winSec,
-                        receiveBitrateMbps = (rxBytes * 8.0) / (winSec * 1_000_000.0),
+                        videoWidth = vw,
+                        videoHeight = vh,
+                        receiveFps = rxFps,
+                        decodeFps = decFps,
+                        renderFps = renFps,
+                        receiveBitrateMbps = rxMbps,
                         avgDecodeMs = avgDecMs,
                         queueDepth = queue.size(),
                         droppedFrames = queue.totalDropped(),
@@ -267,6 +344,18 @@ class HeadunitVideoDecoder(
                         totalRenderedFrames = totalRendered.get()
                     )
                 )
+                statLogTicks++
+                if (statLogTicks % 5 == 0 && (rxFrames > 0 || renderedWindow > 0)) {
+                    AppLog.info(
+                        "VideoDec",
+                        String.format(
+                            java.util.Locale.US,
+                            "解码统计 %dx%d | rx=%.1f dec=%.1f ren=%.1f fps | bitrate=%.2fMbps | avgDec=%.1fms | q=%d drop=%d err=%d total=%d",
+                            vw, vh, rxFps, decFps, renFps, rxMbps, avgDecMs,
+                            queue.size(), queue.totalDropped(), decodeErrorCount.get(), totalRendered.get()
+                        )
+                    )
+                }
                 statWinStartNs = nowNs
                 decodedWindow = 0
                 renderedWindow = 0
@@ -311,6 +400,8 @@ class HeadunitVideoDecoder(
                 codecName = hwName
                 configuredWidth = w
                 configuredHeight = h
+                configuredSps = sps?.copyOf()
+                configuredPps = pps?.copyOf()
                 waitingForIdrAfterReset = true
                 AppLog.info("VideoDec", "车机硬件解码器已启动: $hwName (${w}x${h}) -> SurfaceView 直出")
             } catch (e: Exception) {
@@ -361,6 +452,8 @@ class HeadunitVideoDecoder(
         codec = null
         configuredWidth = 0
         configuredHeight = 0
+        configuredSps = null
+        configuredPps = null
         if (c != null) {
             try {
                 c.stop()

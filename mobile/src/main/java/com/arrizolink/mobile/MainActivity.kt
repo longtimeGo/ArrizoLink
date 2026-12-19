@@ -3,13 +3,17 @@ package com.arrizolink.mobile
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.RadioGroup
 import android.widget.ScrollView
@@ -71,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvCastStatus: TextView
     private lateinit var tvCastMetrics: TextView
     private lateinit var rgCastPreset: RadioGroup
+    private lateinit var cbLockLandscape: CheckBox
     private lateinit var btnStartCast: Button
     private lateinit var btnStopCast: Button
 
@@ -90,8 +95,9 @@ class MainActivity : AppCompatActivity() {
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
             val preset = selectedCastPreset()
-            AppLog.info("Cast", "用户已授予 MediaProjection 权限，启动前台投屏服务 (画质=${preset.label})")
-            ScreenCaptureService.startCast(this, result.resultCode, data, preset)
+            val lockLandscape = cbLockLandscape.isChecked && Settings.canDrawOverlays(this)
+            AppLog.info("Cast", "用户已授予 MediaProjection 权限，启动前台投屏服务 (画质=${preset.label}, 锁定横屏=$lockLandscape)")
+            ScreenCaptureService.startCast(this, result.resultCode, data, preset, lockLandscape)
         } else {
             AppLog.warn("Cast", "用户取消了 MediaProjection 屏幕采集授权")
             Toast.makeText(this, "已取消屏幕采集授权", Toast.LENGTH_SHORT).show()
@@ -217,6 +223,7 @@ class MainActivity : AppCompatActivity() {
         tvCastStatus = findViewById(R.id.tvCastStatus)
         tvCastMetrics = findViewById(R.id.tvCastMetrics)
         rgCastPreset = findViewById(R.id.rgCastPreset)
+        cbLockLandscape = findViewById(R.id.cbLockLandscape)
         btnStartCast = findViewById(R.id.btnStartCast)
         btnStopCast = findViewById(R.id.btnStopCast)
 
@@ -327,6 +334,24 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnStopServer).setOnClickListener {
             ScreenCaptureService.stopCast(this)
             MobileLinkService.stopService(this)
+        }
+        cbLockLandscape.setOnCheckedChangeListener { _, isChecked ->
+            getSharedPreferences("arrizolink_mobile_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("lock_landscape_on_cast", isChecked)
+                .apply()
+            if (isChecked && !Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "请授予悬浮窗权限以启用投屏自动横屏锁定", Toast.LENGTH_LONG).show()
+                try {
+                    val overlayIntent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                    startActivity(overlayIntent)
+                } catch (e: Exception) {
+                    AppLog.warn("Perm", "打开悬浮窗权限设置失败: ${e.message}")
+                }
+            }
         }
         btnStartCast.setOnClickListener {
             val server = MobileLinkService.activeServerInstance
@@ -712,6 +737,7 @@ class MainActivity : AppCompatActivity() {
             "1080p" -> rgVideoPreset.check(R.id.rbPreset1080p)
             else -> rgVideoPreset.check(R.id.rbPreset720p)
         }
+        cbLockLandscape.isChecked = prefs.getBoolean("lock_landscape_on_cast", false)
     }
 
     private fun saveSettings() {

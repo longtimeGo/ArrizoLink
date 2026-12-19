@@ -293,10 +293,19 @@
                             android:id="@+id/rbCast1080p"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="1080p · 30FPS · 6Mbps（实验档位）"
+                            android:text="1080p · 30FPS · 4.5Mbps CBR（实验档位）"
                             android:textColor="@color/text_primary"
                             android:textSize="12sp" />
                     </RadioGroup>
+
+                    <CheckBox
+                        android:id="@+id/cbLockLandscape"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="投屏时自动锁定手机横屏（适配高德车机横屏，需悬浮窗权限）"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
 
                     <LinearLayout
                         android:layout_width="match_parent"

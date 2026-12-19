@@ -162,16 +162,58 @@
   - 车机端：`f:\Gemini\arrizo\headunit\build\outputs\apk\debug\headunit-debug.apk`（9,447,437 字节，包名 `com.arrizolink.headunit`，无 C/C++ native 库全 ABI 兼容）
   - 双端均沿用默认 Android Debug 签名（SHA-256: `5854ed3ab45f11692864eaa9a0d1e164ae7b2ada685022950b5da1f5dcdc8d44`），支持 `adb install -r` 覆盖安装，保留已有配对信任记录。
 
-### 5.2 P03 待人工实机验收清单（尚未实机执行，严禁标记通过）
-> 所有车辆相关测试请在安全驻车或受控环境下执行。
-- [ ] 360p（20FPS/1Mbps）、480p（30FPS/2Mbps）、720p（30FPS/3.5Mbps 默认）、1080p（30FPS/6Mbps 实验）逐档实机投屏验证
-- [ ] 手机桌面投屏清晰度与流畅度检查（验证 1533×720 居中缩放，无拉伸、无裁切）
-- [ ] 高德地图导航界面投屏实测（横屏与竖屏）
-- [ ] 手机横竖屏旋转切换时编码器重建、车机自适应缩放与画面恢复
-- [ ] 连续投屏稳定性测试：10 分钟 / 30 分钟 / 60 分钟（记录解码 FPS、码率、丢帧、解码异常、Java Heap / PSS 变化）
-- [ ] 手机锁屏/息屏后车机显示暂停提示，亮屏解锁后自动恢复关键帧画面
-- [ ] 手机端主动停止投屏、系统撤销 MediaProjection 授权后资源完整释放
-- [ ] 车机端点击「退出投屏」后返回首页且不中断控制通道，再次发起投屏可正常恢复
-- [ ] 投屏期间挂 R 档触发原厂倒车影像接管，切回 P 档后 Surface 重建并自动请求关键帧恢复画面
-- [ ] 网络断开与恢复后的控制通道重连及重新投屏验证
-- [ ] 连续「开始投屏 -> 停止投屏」10 次，无崩溃、无 ANR、无编码器/解码器泄漏
+### 5.2 P03 实机联调、四轮现场优化与验收记录（2026-12-19，车机 `0123459876` + iQOO Z11 Turbo `10CG8J07FM000ZJ`）
+
+> 所有测试均在安全驻车状态下进行；严格区分已实测通过项与待后续验证项，不将网络 RTT 等同于端到端投屏延迟。
+
+#### 5.2.1 实测环境与链路
+- **车机**：奇瑞艾瑞泽8 2024款卓越版（Android 10 / API 29，`x9_for_arm64 / chery_m1e`，`OMX.vpu.video_decoder.avc`，可用窗口 `1533×720`，实际投屏 `SurfaceView` 容器 `1294×628`）。
+- **手机**：iQOO Z11 Turbo（`vivo V2536A`，Android 16 / API 36，`c2.qti.avc.encoder`）。
+- **无线链路**：iQOO 2.4GHz 热点（`2437 MHz`，RSSI `-36 ~ -37 dBm`，Link speed `72~86 Mbps`，手机 `10.203.57.31` ↔ 车机 `10.203.57.116`）；控制通道 18686 与视频通道 18687 均走 TLS 1.3（`TLS_CHACHA20_POLY1305_SHA256`，握手 `43~158ms`）。
+
+#### 5.2.2 现场发现并修复的 6 个真实缺陷
+1. **Android 14/15/16 `MediaProjection` 旋转/重配崩溃**（第 1 轮暴露 → 第 2 轮实测消除）：原代码在横竖屏切换时销毁并重复调用 `createVirtualDisplay()`，触发系统 `SecurityException` 并撤销授权；改为单次创建 `VirtualDisplay`，重建编码器时仅通过 `virtualDisplay.resize(...) + surface = newSurface` 复用。
+2. **车机主线程 `Davey 1.0~2.8s` 与 KeyStore 解密中断异常**（第 1 轮暴露 → 第 2~4 轮实测 0 次）：`HeadunitSecurityStore` 补齐内存缓存；`MainActivity.renderClientState()` 投屏期间跳过隐藏首页与日志页的无效重绘及按钮重建；`CastSurface` 缩放改 `post` 消除二次 layout 警告。
+3. **120Hz 高刷手机未限采集帧率冲爆带宽**（第 2 轮暴露 `60.5 FPS / 9.14 Mbps` → 第 3 轮实测锁至 `29~31 FPS`）：编码器配置补齐 `MediaFormat.KEY_MAX_FPS_TO_ENCODER`。
+4. **旋转时控制/数据双通道乱序清空新 SPS/PPS 导致 `dec=0.0` 冻屏与跨线程 `IllegalStateException`**（第 2~3 轮暴露 → 第 4 轮实测 0 报错、单次重建 `531ms`）：手机端在每个 IDR 前附带最新 SPS/PPS；车机端改为仅由数据流内字节变化的新 SPS/PPS 在解码单线程内触发单次重建。
+5. **高通 VBR 拖动高德地图码率突发 `10.8~18.9 Mbps` 引发间歇性卡顿**（第 3 轮暴露 → 第 4 轮显著改善）：改用 `BITRATE_MODE_CBR` + `KEY_I_FRAME_INTERVAL = 3`，并将 1080p 码率封顶至 `4.5 Mbps CBR`。
+6. **窗口焦点恢复主动刷新 IDR 与可选「投屏锁定横屏」开关**（第 3~4 轮实测通过）：车机 `WindowFocus(hasFocus=true)` 自动请求关键帧；手机端新增基于标准 `SYSTEM_ALERT_WINDOW` 的可选横屏锁定开关（注：会连同手机物理屏一起锁定横屏，停止投屏自动恢复）。
+
+#### 5.2.3 各画质档位实机量化数据（来自双端实时 `logcat` 与 `dumpsys meminfo`）
+| 测试档位 | 编码器 → 解码器 | 首帧渲染耗时 | 实测稳定解码/渲染 FPS | 实测码率 | 平均单帧硬解耗时 | 解码错误 | 实测结论 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **360p** (`288×640` / `640×288`) | `c2.qti.avc.encoder` → `OMX.vpu.video_decoder.avc` | 未单独打点（第 1 轮） | 20fps 档位流畅运行（81s 竖屏 + 30s 横屏） | ≤1 Mbps | — | 0 | ✅ 流畅可用 |
+| **480p** (`848×384`) | `c2.qti.avc.encoder` → `OMX.vpu.video_decoder.avc` | 未单独打点（第 1 轮） | 30fps 档位流畅运行（53s） | ≤2 Mbps | — | 0 | ✅ 流畅可用 |
+| **720p 默认** (`1280×592` / `592×1280`) | `c2.qti.avc.encoder` → `OMX.vpu.video_decoder.avc` | **`646ms`**（第 4 轮横屏）/ `719ms`（第 2 轮竖屏） | 动图 **`27.8 ~ 32.7 FPS`**（静止省流 6 FPS） | `1.9 ~ 3.9 Mbps`（峰值 5.4 Mbps） | **`5.1 ~ 9.9 ms`** | **0** | ✅ **推荐主力档位，流畅稳定** |
+| **1080p 实验** (`1920×880` / `880×1920`) | `c2.qti.avc.encoder` → `OMX.vpu.video_decoder.avc` | **`550ms`**（第 4 轮） | 动图 **`29.0 ~ 30.0 FPS`**（静止省流 6 FPS） | `4.14 ~ 5.50 Mbps`（偶发拖动瞬峰 9.7 Mbps） | **`8.0 ~ 9.1 ms`** | **0** | ⚠️ 可用，但切横屏硬解单次重建约 `531ms` 仍有可见顿挫 |
+
+- **内存占用实测（车机 `dumpsys meminfo com.arrizolink.headunit`）**：多轮投屏与旋转后 Total PSS 为 **`59.0 ~ 72.6 MB`**（`60,463 ~ 74,322 KB`，Swap `0 KB`），无崩溃、无 ANR。
+- **已实机验证通过项**：
+  - [x] `360p / 480p / 720p / 1080p` 四档 H.264 硬件编解码直出 `SurfaceView` 全链路跑通
+  - [x] `1533×720` 窗口自适应居中缩放（竖屏 `287~290×628`，横屏 `1294×582~598`，无拉伸裁切）
+  - [x] 高德地图导航界面横屏与竖屏实测、横竖屏连续旋转零崩断零冻屏
+  - [x] 投屏期间挂 R 档原厂倒车影像接管，切回 P 档后窗口焦点恢复并自动补发 IDR 关键帧恢复画面（0 断流、0 报错）
+  - [x] 手机息屏实测记录：Android 16（OriginOS）在按下息屏键后比 `ACTION_SCREEN_OFF` 早 ~200ms 即触发 `MediaProjection.Callback.onStop()` 撤销录屏授权（尤其单应用模式必撤），车机已明确提示用户亮屏后重新发起投屏
+  - [x] 手机端主动停止投屏、反复多次开关投屏会话无崩溃无 ANR
+- **仍待后续验证项（严禁标为通过）**：
+  - [ ] 连续投屏 `30 分钟 / 60 分钟` 长时烤机稳定性与温升观察
+  - [ ] 连续「开始投屏 -> 停止投屏」10 次专项计数压测
+  - [ ] 真实端到端画面延迟（秒表拍照法）量化测试（当前仅记录解码单帧耗时与网络 RTT）
+  - [ ] 音频传输与反向触控（规划于 **P04 阶段**；当前导航语音需走车机原厂蓝牙通道）
+
+---
+
+## 六、开源方案 B/D 现场实车验证记录：`mcarplay v0.1.9` Custom Dashboard（2026-12-19）
+
+- **测试组合**：奇瑞艾瑞泽8 2024款卓越版（SOC `S03-1901R-241224`，原厂 `CarPlayCommService` + `com.yfve.t19c.projection.carplay.service`，`wlan1=192.168.33.1/24`）+ iQOO Z11 Turbo（Android 16，`mcarplay v0.1.9` + `Shizuku 13.6.0.r1086` USB ADB 启动）。
+- **已实车证实的积极结论**：
+  1. **iQOO Android 16 上 Shizuku 虚拟屏/触摸注入服务完全可用**：`shizuku_server` 与 `com.mcarplay.app:car_input`（UID `shell`）启动成功，`CarInputClient: connected ping=true`，未触发 OriginOS 拦截崩溃。
+  2. **2024 款艾瑞泽8 车机端识别 `mcarplay` 蓝牙 CarPlay 能力成功**：双端删除旧蓝牙配对并在 `mcarplay` 监听状态下重新配对后，车机成功扫到 `00000000-deca-fade-deca-deafdecacafe` 与 `2d8d2466-e14d-451c-88bc-7301abea291a`，车机将 iQOO 识别为 **`wirelessCP = true / isSupportWirelessCarPlay = true`** 并主动发起蓝牙 iAP2 回连。
+  3. **2024 款艾瑞泽8 Wi-Fi 侧主动发现并发起 AirPlay 邀请成功**：当手机连入车机热点 `192.168.33.1`（手机获 IP `192.168.33.52`）时，车机 `CarPlayCommService` 通过 mDNS 发现 `sender._carplay-ctrl._tcp`，连续 4 次主动向手机发送 `GET /ctrl-int/1/connect`（`User-Agent: AirPlay/450.14`）并触发 `onNotifyCPReadyToAuth` 打开 AirPlay 会话窗口。
+- **开箱直连失败的字节级实锤根因（双重阻断）**：
+  1. **蓝牙侧被车机 `bse_rfcomm` 联合 SDP 搜索拦死**：抓获车机原始 HCI SDP 发包（`16:47:23.948`）：`35 14 [19 11 01] [1C 00 00 00 00 DE CA FA DE DE CA DE AF DE CA CA FE]`——车机要求**同一条 SDP 记录同时包含 `0x1101 (SerialPort)` 和 `iAP2 UUID`**；而 Android 公开 API `listenUsingRfcommWithServiceRecord` 仅写入单个 128-bit UUID（不含 `0x1101`），导致手机回复 0 条匹配记录（`03 00 00 00 05 00 00 00 00 00`），车机 `RfcommImpl: mSdpChannels length: 0` 连续 5 次失败并终止蓝牙 iAP2。
+  2. **Wi-Fi 侧被 `mcarplay v0.1.9` 状态机主动忽略**：由于蓝牙 iAP2 未建立，`mcarplay` 状态机停留在 `LISTENING`，收到车机 4 次 `GET /ctrl-int/1/connect` 邀请后均执行 `INVITE_IGNORE_UNOWNED` 忽略，**因此本轮尚未进入 AirPlay `pair-verify` / `SETUP` / `RECORD` 实测阶段**。
+- **阶段路线评估**：
+  - `mcarplay v0.1.9` 官方 APK **无法开箱直连** 2024 款艾瑞泽8；
+  - 若后续探索方案 B/D，可尝试修改 MIT 开源 `mcarplay` 放行 Wi-Fi 手动模式下的 `ctrl-int/1/connect` 邀请，以实测 2024 款车机是否接受无 MFi 硬件的 `pair-verify`（仍属**待验证**）；
+  - 方案 A（ArrizoLink 自研双端）已完成 P03 实机跑通且完全自主可控，可随时推进 P04（触控 + 音频）。

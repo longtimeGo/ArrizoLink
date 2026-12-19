@@ -32,6 +32,10 @@ class HeadunitSecurityStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("arrizolink_headunit_sec_prefs", Context.MODE_PRIVATE)
 
+    // 内存缓存可信手机列表：避免心跳、视频统计与 UI 刷新每秒重复触发 AndroidKeyStore Binder IPC 解密
+    @Volatile
+    private var cachedTrustedMobiles: List<TrustedMobile>? = null
+
     val localDeviceId: String by lazy {
         val existing = prefs.getString("local_device_id", null)
         if (!existing.isNullOrBlank()) {
@@ -86,9 +90,14 @@ class HeadunitSecurityStore(context: Context) {
 
     @Synchronized
     fun listTrustedMobiles(): List<TrustedMobile> {
-        val enc = prefs.getString(KEY_TRUSTED_MOBILES_ENC, null) ?: return emptyList()
+        cachedTrustedMobiles?.let { return it }
+        val enc = prefs.getString(KEY_TRUSTED_MOBILES_ENC, null)
+        if (enc == null) {
+            cachedTrustedMobiles = emptyList()
+            return emptyList()
+        }
         val raw = decrypt(enc) ?: return emptyList()
-        return try {
+        val parsed = try {
             val arr = JSONArray(raw)
             val list = mutableListOf<TrustedMobile>()
             for (i in 0 until arr.length()) {
@@ -110,6 +119,8 @@ class HeadunitSecurityStore(context: Context) {
         } catch (_: Exception) {
             emptyList()
         }
+        cachedTrustedMobiles = parsed
+        return parsed
     }
 
     @Synchronized
@@ -124,17 +135,20 @@ class HeadunitSecurityStore(context: Context) {
     fun saveTrustedMobile(mobile: TrustedMobile) {
         val updated = listTrustedMobiles().filterNot { it.serverDeviceId == mobile.serverDeviceId } + mobile
         persist(updated)
+        cachedTrustedMobiles = updated
     }
 
     @Synchronized
     fun removeTrustedMobile(serverDeviceId: String) {
         val updated = listTrustedMobiles().filterNot { it.serverDeviceId == serverDeviceId }
         persist(updated)
+        cachedTrustedMobiles = updated
     }
 
     @Synchronized
     fun clearAll() {
         prefs.edit().remove(KEY_TRUSTED_MOBILES_ENC).apply()
+        cachedTrustedMobiles = emptyList()
     }
 
     private fun persist(list: List<TrustedMobile>) {

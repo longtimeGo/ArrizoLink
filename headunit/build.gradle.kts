@@ -10,8 +10,8 @@ android {
         applicationId = "com.arrizolink.headunit"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4.0-carlife"
+        versionCode = 5
+        versionName = "0.4.1-carlife-mic"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

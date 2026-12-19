@@ -30,7 +30,8 @@ data class CarLifeStatusSnapshot(
     val videoStats: HeadunitVideoStats = HeadunitVideoStats(),
     val touchSentCount: Long = 0L,
     val mediaAudioActive: Boolean = false,
-    val ttsAudioActive: Boolean = false
+    val ttsAudioActive: Boolean = false,
+    val micRecording: Boolean = false
 )
 
 /**
@@ -56,6 +57,7 @@ class CarLifeHeadunitReceiver(
     private val cmdWriteLock = Any()
     private val videoWriteLock = Any()
     private val touchWriteLock = Any()
+    private val voiceWriteLock = Any()
     private val touchExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "ArrizoLink-CarLifeTouch").apply { isDaemon = true }
     }
@@ -123,6 +125,7 @@ class CarLifeHeadunitReceiver(
         }
     )
     private val ttsAudioPlayer = CarLifeAudioPlayer(context, "导航语音(9241)", isNavigationTts = true)
+    private val voiceRecorder = CarLifeVoiceRecorder(context)
 
     private val videoDecoder = HeadunitVideoDecoder(
         onVideoSizeChanged = { w, h ->
@@ -283,6 +286,7 @@ class CarLifeHeadunitReceiver(
         }
         sessionSeq.incrementAndGet()
         val wasActive = active.getAndSet(false)
+        voiceRecorder.stop("CarLife 会话断开")
         if (wasActive && touchDownActive) {
             sendTouchSync(CarLifeProtocol.TOUCH_UP, lastTouchX, lastTouchY)
             touchDownActive = false
@@ -399,6 +403,15 @@ class CarLifeHeadunitReceiver(
     }
 
     /**
+     * 触发手机端语音助手（如 Jovi 小V），配合已开启的车机顶棚麦克风或手机麦克风使用。
+     */
+    fun triggerVoiceAssistant() {
+        sendHardKey(CarLifeProtocol.HARD_KEY_VR_START, "唤醒手机语音助手")
+    }
+
+    fun runMicSelfTest(): MicSelfTestResult = voiceRecorder.runSelfTest()
+
+    /**
      * 向手机同步车机日间/夜间主题模式（HU_THEME_CHANGE = 0x18078），供高德地图与 Jovi 界面自动切换深浅色。
      */
     fun sendThemeMode(isNight: Boolean) {
@@ -499,12 +512,12 @@ class CarLifeHeadunitReceiver(
             }
             onSessionConnected()
 
-            // 3. 启动视频读取、音频读取、心跳与辅助通道消费线程
+            // 3. 启动视频读取、音频读取、语音下行/上行监听、心跳与辅助通道消费线程
             startVideoReader(vid)
             startVideoHeartbeatLoop()
             startAudioReader(media, CarLifeProtocol.PORT_MEDIA, mediaAudioPlayer, isTts = false)
             startAudioReader(tts, CarLifeProtocol.PORT_TTS, ttsAudioPlayer, isTts = true)
-            voiceSocket?.let { startDrainReader(it, CarLifeProtocol.PORT_VOICE, "VR") }
+            voiceSocket?.let { startVoiceChannelReader(it) }
             dataSocket?.let { startDrainReader(it, CarLifeProtocol.PORT_DATA, "DATA") }
 
             // 4. 发起第一步握手：发送协议版本 4.1
@@ -567,12 +580,17 @@ class CarLifeHeadunitReceiver(
             CarLifeProtocol.MD_FEATURE_REQUEST -> {
                 val mdFeatures = CarLifeProtocol.parseFeatures(payload)
                 val wantEncryption = (mdFeatures["CONTENT_ENCRYPTION"] ?: 1) != 0
-                AppLog.info("CarLife", "收到 MD_FEATURE_REQUEST: $mdFeatures -> 回复 HU_FEATURE_RESPONSE(CONTENT_ENCRYPTION=$wantEncryption)")
+                val useVehicleMic = CarLifeSessionHolder.isVehicleMicReady(context)
+                AppLog.info(
+                    "CarLife",
+                    "收到 MD_FEATURE_REQUEST: $mdFeatures -> 回复 HU_FEATURE_RESPONSE(CONTENT_ENCRYPTION=$wantEncryption, VOICE_MIC=${if (useVehicleMic) "0(车机麦)" else "1(手机麦)"})"
+                )
                 sendCommand(
                     CarLifeProtocol.HU_FEATURE_RESPONSE,
                     CarLifeProtocol.featureResponsePayload(
                         enableEncryption = wantEncryption,
-                        preferVehicleResolution = true
+                        preferVehicleResolution = true,
+                        useVehicleMic = useVehicleMic
                     )
                 )
                 // 若手机端不要求 RSA/AES 加密流程，延迟 450ms 自动发起视频编码初始化
@@ -657,6 +675,43 @@ class CarLifeHeadunitReceiver(
             CarLifeProtocol.MD_RETURN_TO_CAR -> {
                 AppLog.info("CarLife", "手机端请求返回原车界面 (MD_RETURN_TO_CAR)，切回奇瑞原厂桌面")
                 onReturnToCarRequested()
+            }
+
+            CarLifeProtocol.MD_MIC_RECORD_WAKEUP_START -> {
+                // 明确忽略持续热词唤醒请求，绝不长占车机顶棚麦克风，保证奇瑞原厂“你好小奇”不受干扰
+                AppLog.info("CarLifeMic", "收到持续唤醒录音请求 (0x10022)，已按防干扰策略忽略")
+            }
+
+            CarLifeProtocol.MD_MIC_RECORD_RECOG_START -> {
+                if (!CarLifeSessionHolder.isVehicleMicReady(context)) {
+                    AppLog.info("CarLifeMic", "收到语音识别录音请求 (0x10024)，但车机麦克风实验开关未开启或未授权，保持由手机端收音")
+                    return
+                }
+                if (voiceSocket == null) {
+                    AppLog.warn("CarLifeMic", "收到语音识别录音请求 (0x10024)，但 9242 语音通道未建立")
+                    return
+                }
+                AppLog.info("CarLifeMic", "收到手机端语音识别录音请求 (0x10024)，启动车机顶棚麦克风采集")
+                val started = voiceRecorder.start(
+                    onPcmChunk = { pcm -> sendVoiceMicPcm(pcm) },
+                    onFinished = { _, interrupted ->
+                        updateSnapshot { it.copy(micRecording = false) }
+                        if (interrupted && active.get()) {
+                            sendVoiceMicInterrupt()
+                        }
+                    }
+                )
+                if (started) {
+                    updateSnapshot { it.copy(micRecording = true) }
+                } else {
+                    sendVoiceMicInterrupt()
+                }
+            }
+
+            CarLifeProtocol.MD_MIC_RECORD_END -> {
+                AppLog.info("CarLifeMic", "收到手机端结束录音指令 (0x10023)，立即释放车机麦克风")
+                voiceRecorder.stop("手机端指令 0x10023")
+                updateSnapshot { it.copy(micRecording = false) }
             }
 
             else -> {
@@ -877,6 +932,90 @@ class CarLifeHeadunitReceiver(
         }, "ArrizoLink-CarLifeAudio-$port").apply {
             isDaemon = true
             start()
+        }
+    }
+
+    /**
+     * 消费 9242 语音通道下行帧：若手机端通过 9242 下发语音助手播报（VR_AUDIO_*），直接复用导航音频通道播报。
+     */
+    private fun startVoiceChannelReader(socket: Socket) {
+        Thread({
+            val input = socket.getInputStream()
+            var loggedFirstVr = false
+            try {
+                while (active.get()) {
+                    val frame = CarLifeProtocol.readFrame(input, CarLifeProtocol.PORT_VOICE)
+                    when (frame.kind) {
+                        CarLifeProtocol.VR_AUDIO_INIT -> {
+                            val initBytes = decryptControlOrInitIfNeeded(frame.payload)
+                            val fmt = CarLifeProtocol.parseAudioFormat(initBytes)
+                            if (fmt != null) {
+                                AppLog.info("CarLifeMic", "9242 收到语音助手播报 INIT: ${fmt.sampleRate}Hz ${fmt.channels}ch")
+                                ttsAudioPlayer.configure(fmt.sampleRate, fmt.channels, fmt.bitsPerSample)
+                            }
+                        }
+                        CarLifeProtocol.VR_AUDIO_DATA -> {
+                            val pcm = decryptAudioPcmIfNeeded(frame.payload)
+                            if (pcm.isNotEmpty()) {
+                                if (!loggedFirstVr) {
+                                    loggedFirstVr = true
+                                    AppLog.info("CarLifeMic", "9242 收到首包语音助手下行 PCM: ${pcm.size}B")
+                                }
+                                ttsAudioPlayer.writePcm(pcm)
+                            }
+                        }
+                        CarLifeProtocol.VR_AUDIO_STOP -> {
+                            ttsAudioPlayer.pauseAndFlush(releaseFocus = true)
+                        }
+                        else -> {
+                            AppLog.info("CarLifeMic", "9242 收到其他语音帧 kind=0x${frame.kind.toString(16)} len=${frame.payload.size}")
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                AppLog.info("CarLife", "语音通道 VR(9242) 结束")
+            }
+        }, "ArrizoLink-CarLifeVrRx").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun sendVoiceMicPcm(pcm: ByteArray) {
+        val out = voiceSocket?.getOutputStream() ?: return
+        val encrypt = encryptionActive && CarLifeSessionHolder.isEncryptVrMicEnabled(context)
+        val wirePayload = if (encrypt) {
+            cipher?.encrypt(pcm) ?: pcm
+        } else {
+            pcm
+        }
+        val frame = CarLifeProtocol.encodeMediaFrame(
+            kind = CarLifeProtocol.VR_MIC_DATA,
+            timestamp = (System.currentTimeMillis() and 0x7FFFFFFFL).toInt(),
+            payload = wirePayload
+        )
+        synchronized(voiceWriteLock) {
+            try {
+                out.write(frame)
+                out.flush()
+            } catch (e: Exception) {
+                AppLog.warn("CarLifeMic", "发送 9242 麦克风语音数据失败: ${e.message}")
+                voiceRecorder.stop("9242 写入中断")
+            }
+        }
+    }
+
+    private fun sendVoiceMicInterrupt() {
+        val out = voiceSocket?.getOutputStream() ?: return
+        val frame = CarLifeProtocol.encodeMediaFrame(
+            kind = CarLifeProtocol.VR_MIC_INTERRUPT,
+            timestamp = (System.currentTimeMillis() and 0x7FFFFFFFL).toInt()
+        )
+        synchronized(voiceWriteLock) {
+            runCatching {
+                out.write(frame)
+                out.flush()
+            }
         }
     }
 

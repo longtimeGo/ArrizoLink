@@ -52,6 +52,9 @@ object CarLifeProtocol {
     const val VIDEO_ENCODER_INIT_DONE = 0x10008
     const val MD_FOREGROUND = 0x1001B
     const val MD_RETURN_TO_CAR = 0x10021
+    const val MD_MIC_RECORD_WAKEUP_START = 0x10022
+    const val MD_MIC_RECORD_END = 0x10023
+    const val MD_MIC_RECORD_RECOG_START = 0x10024
     const val MD_AUTH_RESPONSE = 0x10049
     const val MD_AUTH_RESULT = 0x1004B
     const val MD_FEATURE_REQUEST = 0x10051
@@ -74,6 +77,13 @@ object CarLifeProtocol {
     const val NAVI_TTS_END = 262146
     const val NAVI_TTS_DATA = 262147
 
+    // 语音通道（9242）：下行语音助手播报与上行车机麦克风 PCM 数据
+    const val VR_AUDIO_INIT = 327682
+    const val VR_AUDIO_DATA = 327683
+    const val VR_AUDIO_STOP = 327684
+    const val VR_MIC_DATA = 360449 // 0x00058001 (MSG_VR_DATA)
+    const val VR_MIC_INTERRUPT = 360450 // 0x00058002 (MSG_VR_AUDIO_INTERRUPT)
+
     // 触摸与车载硬按键通道（9340）事件类型
     const val TOUCH_DOWN = 425986
     const val TOUCH_UP = 425987
@@ -88,6 +98,7 @@ object CarLifeProtocol {
     const val HARD_KEY_SEEK_ADD = 16
     const val HARD_KEY_MEDIA_START = 31
     const val HARD_KEY_MEDIA_STOP = 32
+    const val HARD_KEY_VR_START = 33
 
     private const val COMMAND_HEADER_SIZE = 8
     private const val MEDIA_HEADER_SIZE = 12
@@ -218,13 +229,16 @@ object CarLifeProtocol {
 
     fun featureResponsePayload(
         enableEncryption: Boolean,
-        preferVehicleResolution: Boolean = true
+        preferVehicleResolution: Boolean = true,
+        useVehicleMic: Boolean = false
     ): ByteArray {
         val features = linkedMapOf(
             "CONTENT_ENCRYPTION" to if (enableEncryption) 1 else 0,
             "AUDIO_TRANSMISSION_MODE" to 0,
+            // 始终关闭持续唤醒词监听（0），避免与奇瑞原厂“你好小奇”抢占车机麦克风
             "VOICE_WAKEUP" to 0,
-            "VOICE_MIC" to 0,
+            // CarLife 规范：VOICE_MIC 0=车机麦克风(USE_VEHICLE_MIC)，1=手机麦克风(USE_MOBILE_MIC)
+            "VOICE_MIC" to if (useVehicleMic) 0 else 1,
             "BLUETOOTH_AUTO_PAIR" to 0,
             "BLUETOOTH_INTERNAL_UI" to 0
         )

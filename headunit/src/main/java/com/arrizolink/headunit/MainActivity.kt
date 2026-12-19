@@ -1,11 +1,13 @@
 package com.arrizolink.headunit
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.UiModeManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
@@ -24,6 +26,7 @@ import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
@@ -69,15 +72,34 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cbImmersiveFullscreen: CheckBox
     private lateinit var cbAvoidLeftAvatar: CheckBox
     private lateinit var cbKeepConnOnHome: CheckBox
+    private lateinit var cbEnableVehicleMic: CheckBox
+    private lateinit var cbEncryptVrMic: CheckBox
+    private lateinit var tvMicPermStatus: TextView
+    private lateinit var btnMicPermOrTest: Button
     private lateinit var tvOverlayPermStatus: TextView
     private lateinit var etManualPhoneIp: EditText
     private lateinit var scrollLogs: ScrollView
     private lateinit var tvLogContent: TextView
 
     private var showCastStatsOverlay = false
+    private var micSelfTestRunning = false
     private var lastVideoWidth = 0
     private var lastVideoHeight = 0
     private var latestSnapshot = CarLifeStatusSnapshot()
+
+    private val requestMicPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        AppLog.info("Perm", "车机麦克风权限 (RECORD_AUDIO) 授权结果: $granted")
+        refreshMicPermissionStatus()
+        if (granted) {
+            Toast.makeText(this, "麦克风权限已授权，可点击“自测顶棚麦”或重新连接体验语音助手", Toast.LENGTH_LONG).show()
+        } else {
+            cbEnableVehicleMic.isChecked = false
+            CarLifeSessionHolder.setBoolean(this, CarLifeSessionHolder.KEY_ENABLE_VEHICLE_MIC, false)
+            Toast.makeText(this, "未授予麦克风权限，将继续使用手机端麦克风（不影响原厂通话）", Toast.LENGTH_LONG).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 统一深色车载夜间模式，避免白底刺眼
@@ -235,6 +257,10 @@ class MainActivity : AppCompatActivity() {
         cbImmersiveFullscreen = findViewById(R.id.cbImmersiveFullscreen)
         cbAvoidLeftAvatar = findViewById(R.id.cbAvoidLeftAvatar)
         cbKeepConnOnHome = findViewById(R.id.cbKeepConnOnHome)
+        cbEnableVehicleMic = findViewById(R.id.cbEnableVehicleMic)
+        cbEncryptVrMic = findViewById(R.id.cbEncryptVrMic)
+        tvMicPermStatus = findViewById(R.id.tvMicPermStatus)
+        btnMicPermOrTest = findViewById(R.id.btnMicPermOrTest)
         tvOverlayPermStatus = findViewById(R.id.tvOverlayPermStatus)
         etManualPhoneIp = findViewById(R.id.etManualPhoneIp)
         scrollLogs = findViewById(R.id.scrollLogs)
@@ -301,6 +327,11 @@ class MainActivity : AppCompatActivity() {
             setQuickBarVisible(false)
             returnToOemLauncher()
         }
+        findViewById<Button>(R.id.btnQuickVoice).setOnClickListener {
+            setQuickBarVisible(false)
+            carLifeReceiver.triggerVoiceAssistant()
+            Toast.makeText(this, "已唤醒手机语音助手", Toast.LENGTH_SHORT).show()
+        }
         findViewById<Button>(R.id.btnQuickKeyFrame).setOnClickListener {
             carLifeReceiver.requestKeyFrame("用户手动刷新画面")
             Toast.makeText(this, "已请求刷新关键帧", Toast.LENGTH_SHORT).show()
@@ -349,6 +380,29 @@ class MainActivity : AppCompatActivity() {
         cbKeepConnOnHome.setOnCheckedChangeListener { _, checked ->
             CarLifeSessionHolder.setBoolean(this, CarLifeSessionHolder.KEY_KEEP_CONN_ON_HOME, checked)
         }
+        cbEnableVehicleMic.setOnCheckedChangeListener { _, checked ->
+            CarLifeSessionHolder.setBoolean(this, CarLifeSessionHolder.KEY_ENABLE_VEHICLE_MIC, checked)
+            cbEncryptVrMic.isEnabled = checked
+            if (checked && !hasRecordAudioPermission()) {
+                requestMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            } else if (carLifeReceiver.isActive()) {
+                Toast.makeText(
+                    this,
+                    if (checked) "已开启车机麦克风（实验），断开重连后生效" else "已关闭车机麦克风，断开重连后切回手机麦",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            refreshMicPermissionStatus()
+        }
+        cbEncryptVrMic.setOnCheckedChangeListener { _, checked ->
+            CarLifeSessionHolder.setBoolean(this, CarLifeSessionHolder.KEY_ENCRYPT_VR_MIC, checked)
+            Toast.makeText(
+                this,
+                if (checked) "语音上行已切换为 AES 加密模式（即刻生效）" else "语音上行已切换为明文 PCM 模式（即刻生效）",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        btnMicPermOrTest.setOnClickListener { handleMicPermissionOrSelfTest() }
         findViewById<Button>(R.id.btnSaveManualIp).setOnClickListener {
             val ip = etManualPhoneIp.text.toString().trim()
             CarLifeSessionHolder.saveManualPhoneIp(this, ip)
@@ -516,7 +570,12 @@ class MainActivity : AppCompatActivity() {
 
         if (showCastStatsOverlay) {
             tvCastOverlayStats.visibility = View.VISIBLE
-            val audioState = "${if (cl.mediaAudioActive) "音乐" else "-"}/${if (cl.ttsAudioActive) "导航" else "-"}"
+            val audioState = buildString {
+                append(if (cl.mediaAudioActive) "音乐" else "-")
+                append("/")
+                append(if (cl.ttsAudioActive) "导航" else "-")
+                if (cl.micRecording) append("/收音中")
+            }
             tvCastOverlayStats.text = String.format(
                 Locale.US,
                 "%dx%d | %.1f fps | %.2f Mbps | 解码 %.1fms | 丢:%d | 音频:%s",
@@ -574,6 +633,7 @@ class MainActivity : AppCompatActivity() {
     private fun openSettingsOverlay() {
         loadSettings()
         refreshOverlayPermissionStatus()
+        refreshMicPermissionStatus()
         tvLogContent.text = AppLog.getAllText()
         panelSettingsOverlay.visibility = View.VISIBLE
         scrollLogs.post { scrollLogs.fullScroll(View.FOCUS_DOWN) }
@@ -585,7 +645,50 @@ class MainActivity : AppCompatActivity() {
         cbImmersiveFullscreen.isChecked = CarLifeSessionHolder.isImmersiveFullscreenEnabled(this)
         cbAvoidLeftAvatar.isChecked = CarLifeSessionHolder.isAvoidLeftAvatarEnabled(this)
         cbKeepConnOnHome.isChecked = CarLifeSessionHolder.isKeepConnOnHomeEnabled(this)
+        val micEnabled = CarLifeSessionHolder.isVehicleMicEnabled(this)
+        cbEnableVehicleMic.isChecked = micEnabled
+        cbEncryptVrMic.isChecked = CarLifeSessionHolder.isEncryptVrMicEnabled(this)
+        cbEncryptVrMic.isEnabled = micEnabled
         etManualPhoneIp.setText(CarLifeSessionHolder.getManualPhoneIp(this))
+    }
+
+    private fun hasRecordAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun refreshMicPermissionStatus() {
+        val granted = hasRecordAudioPermission()
+        val enabled = CarLifeSessionHolder.isVehicleMicEnabled(this)
+        tvMicPermStatus.text = when {
+            !granted -> "麦克风权限：未授权（未开启时保持由手机麦收音，不干扰原厂小奇）"
+            enabled -> "麦克风权限：已授权且已启用（点 Jovi 语音助手时短时收音，说完自动归还）"
+            else -> "麦克风权限：已授权（当前开关关闭，勾选上方即可测试车机顶棚麦）"
+        }
+        tvMicPermStatus.setTextColor(
+            ContextCompat.getColor(this, if (granted) R.color.accent_teal else R.color.text_secondary)
+        )
+        btnMicPermOrTest.text = if (granted) "自测顶棚麦 (1.5秒)" else "申请麦克风权限"
+    }
+
+    private fun handleMicPermissionOrSelfTest() {
+        if (!hasRecordAudioPermission()) {
+            requestMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        if (micSelfTestRunning) return
+        micSelfTestRunning = true
+        btnMicPermOrTest.isEnabled = false
+        tvMicPermStatus.text = "正在录音自测（1.5 秒），请正常说一句话..."
+        tvMicPermStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_amber))
+        uiScope.launch {
+            val result = withContext(Dispatchers.IO) { carLifeReceiver.runMicSelfTest() }
+            micSelfTestRunning = false
+            btnMicPermOrTest.isEnabled = true
+            tvMicPermStatus.text = result.message
+            tvMicPermStatus.setTextColor(
+                ContextCompat.getColor(this@MainActivity, if (result.success) R.color.accent_teal else R.color.accent_amber)
+            )
+            Toast.makeText(this@MainActivity, result.message, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun refreshNetworkInfo() {

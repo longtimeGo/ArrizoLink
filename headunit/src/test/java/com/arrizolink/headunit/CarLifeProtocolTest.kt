@@ -95,4 +95,28 @@ class CarLifeProtocolTest {
         assertEquals(CarLifeProtocol.TOUCH_CAR_HARD_KEY_CODE, decoded.kind)
         assertEquals(CarLifeProtocol.HARD_KEY_SEEK_ADD, CarLifeProtocol.firstIntField(decoded.payload, 1))
     }
+
+    @Test
+    fun vehicleMicFeatureAndVrAudioFrameRoundTrip() {
+        val mobileMic = CarLifeProtocol.parseFeatures(
+            CarLifeProtocol.featureResponsePayload(enableEncryption = true, preferVehicleResolution = true, useVehicleMic = false)
+        )
+        assertEquals(1, mobileMic["VOICE_MIC"])
+        assertEquals(0, mobileMic["VOICE_WAKEUP"])
+
+        val vehicleMic = CarLifeProtocol.parseFeatures(
+            CarLifeProtocol.featureResponsePayload(enableEncryption = true, preferVehicleResolution = true, useVehicleMic = true)
+        )
+        assertEquals(0, vehicleMic["VOICE_MIC"])
+        assertEquals(0, vehicleMic["VOICE_WAKEUP"])
+
+        val pcmSample = byteArrayOf(0x00, 0x10, 0x00, 0x20, 0x00, (-0x10).toByte(), 0x00, 0x00)
+        assertEquals(0x2000, CarLifeVoiceRecorder.computePeakAmplitude(pcmSample))
+        assertTrue(CarLifeVoiceRecorder.computeRmsDb(pcmSample) > -30.0)
+
+        val vrWire = CarLifeProtocol.encodeMediaFrame(CarLifeProtocol.VR_MIC_DATA, 1234, pcmSample)
+        val decodedVr = CarLifeProtocol.readFrame(ByteArrayInputStream(vrWire), CarLifeProtocol.PORT_VOICE)
+        assertEquals(CarLifeProtocol.VR_MIC_DATA, decodedVr.kind)
+        assertArrayEquals(pcmSample, decodedVr.payload)
+    }
 }

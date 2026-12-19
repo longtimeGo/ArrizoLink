@@ -1,6 +1,9 @@
 package com.arrizolink.headunit
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -15,6 +18,8 @@ object CarLifeSessionHolder {
     const val KEY_IMMERSIVE_FULLSCREEN = "carlife_immersive_fullscreen"
     const val KEY_AVOID_LEFT_AVATAR = "carlife_avoid_left_avatar"
     const val KEY_KEEP_CONN_ON_HOME = "keep_conn_on_home"
+    const val KEY_ENABLE_VEHICLE_MIC = "enable_vehicle_mic"
+    const val KEY_ENCRYPT_VR_MIC = "encrypt_vr_mic"
     const val LEFT_AVATAR_MARGIN_PX = 192
     const val KEY_MANUAL_PHONE_IP = "manual_phone_ip"
     const val KEY_LAST_WINDOW_WIDTH = "last_window_width"
@@ -55,6 +60,22 @@ object CarLifeSessionHolder {
     fun isKeepConnOnHomeEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_KEEP_CONN_ON_HOME, true)
+
+    /** 默认关闭实验性车机麦克风，避免在未验证前对原厂小奇造成任何干扰 */
+    fun isVehicleMicEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ENABLE_VEHICLE_MIC, false)
+
+    /** 语音上行 9242 PCM 是否跟随加密通道（vivo Jovi InCar 9240 PCM 为明文，默认关闭并支持设置页一键切换对比实测） */
+    fun isEncryptVrMicEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ENCRYPT_VR_MIC, false)
+
+    fun isVehicleMicReady(context: Context): Boolean {
+        if (!isVehicleMicEnabled(context)) return false
+        return ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+    }
 
     fun getManualPhoneIp(context: Context): String =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

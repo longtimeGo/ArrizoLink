@@ -66,10 +66,10 @@ object CarLifeSessionHolder {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_ENABLE_VEHICLE_MIC, false)
 
-    /** 语音上行 9242 PCM 是否跟随加密通道（vivo Jovi InCar 9240 PCM 为明文，默认关闭并支持设置页一键切换对比实测） */
+    /** 语音上行 9242 PCM 是否跟随加密通道（实测 vivo Jovi InCar 必须走 AES 加密方可识别，默认开启） */
     fun isEncryptVrMicEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_ENCRYPT_VR_MIC, false)
+            .getBoolean(KEY_ENCRYPT_VR_MIC, true)
 
     fun isVehicleMicReady(context: Context): Boolean {
         if (!isVehicleMicEnabled(context)) return false

@@ -178,8 +178,9 @@ class CarLifeVoiceRecorder(private val context: Context) {
         if (wasRecording) {
             AppLog.info("CarLifeMic", "停止车机麦克风录音: $reason")
         }
-        // 主动调用 stop 唤醒可能阻塞的 AudioRecord.read()，保证立即释放车机麦克风归还给系统
+        // 主动调用 stop 并立即归还 bus=1 语音焦点，避免紧随其后的小V下行播报（bus=3）短暂被拒
         runCatching { rec?.stop() }
+        abandonVoiceFocus()
         thr?.interrupt()
     }
 

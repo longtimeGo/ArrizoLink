@@ -415,8 +415,8 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="24dp"
                         android:layout_marginTop="4dp"
-                        android:checked="false"
-                        android:text="语音录音数据走 AES 加密传输（默认明文 PCM；若手机无识别反应可勾选切换测试）"
+                        android:checked="true"
+                        android:text="语音录音数据走 AES 加密传输（默认开启，已验证 vivo Jovi InCar 需加密）"
                         android:textColor="@color/text_secondary"
                         android:textSize="13sp" />
 

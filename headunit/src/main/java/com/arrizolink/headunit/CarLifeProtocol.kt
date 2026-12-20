@@ -81,6 +81,7 @@ object CarLifeProtocol {
     const val VR_AUDIO_INIT = 327682
     const val VR_AUDIO_DATA = 327683
     const val VR_AUDIO_STOP = 327684
+    const val VR_AUDIO_END = 327686 // 0x00050006 (vivo Jovi InCar 语音播报结束帧)
     const val VR_MIC_DATA = 360449 // 0x00058001 (MSG_VR_DATA)
     const val VR_MIC_INTERRUPT = 360450 // 0x00058002 (MSG_VR_AUDIO_INTERRUPT)
 

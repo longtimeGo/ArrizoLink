@@ -947,6 +947,11 @@ class CarLifeHeadunitReceiver(
                     val frame = CarLifeProtocol.readFrame(input, CarLifeProtocol.PORT_VOICE)
                     when (frame.kind) {
                         CarLifeProtocol.VR_AUDIO_INIT -> {
+                            // 收到小V回复播报前先立即停止录音并释放 bus=1 焦点，避免 bus=3 播报首帧被 DENIED(0)
+                            if (voiceRecorder.isRecording()) {
+                                voiceRecorder.stop("收到语音助手下行播报")
+                                updateSnapshot { it.copy(micRecording = false) }
+                            }
                             val initBytes = decryptControlOrInitIfNeeded(frame.payload)
                             val fmt = CarLifeProtocol.parseAudioFormat(initBytes)
                             if (fmt != null) {
@@ -964,7 +969,8 @@ class CarLifeHeadunitReceiver(
                                 ttsAudioPlayer.writePcm(pcm)
                             }
                         }
-                        CarLifeProtocol.VR_AUDIO_STOP -> {
+                        CarLifeProtocol.VR_AUDIO_STOP,
+                        CarLifeProtocol.VR_AUDIO_END -> {
                             ttsAudioPlayer.pauseAndFlush(releaseFocus = true)
                         }
                         else -> {

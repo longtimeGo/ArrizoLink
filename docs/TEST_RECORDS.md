@@ -261,8 +261,13 @@
     - 实车抓取奇瑞 `WindowManager: reportHardKeyEvent` / `com.saic.keyevent.hardkey.report` 精确键码：上一首 `88`、下一首 `87`、接听 `5`、静音 `164`、音量 `24/25`。
     - 已接入 `CarLifeEntryService` 方向盘按键转发（`TOUCH_CAR_HARD_KEY_CODE = 0x68008`）与标准 `MediaSession`，并修复现场日志发现的 `MediaSession + HardKey` 双触发问题（400ms 同键去重防抖）。
     - 已打通 Jovi InCar 画面原生「车机桌面」图标（`MD_RETURN_TO_CAR = 0x10021`）、静音/来电 `AUDIOFOCUS_LOSS_TRANSIENT` 自动暂停与 `AUDIOFOCUS_GAIN` 自动续播、以及 `UiModeManager` 车机日夜主题同步（`HU_THEME_CHANGE = 0x18078`）；全量单测与 Lint 0 错误并已推装至车机，待日常行车体验验证。
+  - **过夜断电冷启 & 车机顶棚麦克风 `0.4.1-carlife-mic` 实车验证（2026-12-20 09:53 ~ 10:08）**：
+    - **冷启动自启与权限持久化实测通过**：车机过夜断电冷启后于 `09:53:56.805` 收到 `BOOT_COMPLETED`，自动拉起 `CarLifeEntryService`，`SYSTEM_ALERT_WINDOW` 保持 `allow`，`0.27 秒` 内自动在记忆位置（`x=1561, y=504`）显示边缘 `● 互联` 悬浮入口。
+    - **奇瑞 X9 顶棚麦克风 + CarLife `9242` 端到端语音助手实测通过**：
+      - 车机 `audio_hw_x9` 成功打开 `VOICE_RECOGNITION` 输入通道（4ch 48kHz 底层采音转 16kHz 1ch 16-bit PCM），实测人声峰值 **`6,322 ~ 10,383`**（RMS `-27.4 ~ -30.4 dB`，底噪 `-57 dB`，信噪比约 `30 dB`）。
+      - 实测证实 vivo Jovi InCar 的 `9242` 语音上行要求 **AES 加密**（明文模式无法识别，开启 AES 后精准转写中文）；实测口令 **「打开高德」** 触发小V 语音回复「已打开」（走 `9242` 下行 `VR_AUDIO_INIT/DATA/END` 经 `bus3_navi_out` 清晰播报并自动压低媒体音量）且车机画面实际打开高德地图。
+      - 修复实测日志暴露的 `VR_AUDIO_INIT` 到达瞬间与录音 `bus=1` 焦点竞争导致的 80ms `DENIED(0)` 问题，将 AES 语音上行设为默认开启并兼容 `0x50006` 结束帧；同时查验 `AudioFlinger` 确认录音结束后全部输入通道 `Standby: yes / No active record clients`，未对原厂 `com.chery.cerence` 造成占用。
   - **仍待后续验证项（严禁标为已通过）**：
-    - [ ] 方向盘去重切歌、原生「车机桌面」图标点击、静音/来电自动暂停续播与大灯日夜主题联动最终目视复测
-    - [ ] 车机彻底断电冷启动 `BOOT_COMPLETED` 自启与脱离电脑日常通勤验证
+    - [ ] 方向盘去重切歌、原生「车机桌面」图标点击、静音/来电自动暂停续播与大灯日夜主题联动完整复测
     - [ ] 连续 30~60 分钟长途导航温升与稳定性烤机
-    - [ ] 车机顶棚麦克风回传 CarLife 语音助手（`9242` VR 通道，当前通话走原厂蓝牙 HFP 不受影响）
+    - [ ] 小米 CarWith / OPPO Car+ / 百度 CarLife+ 等更多安卓品牌手机实机验证

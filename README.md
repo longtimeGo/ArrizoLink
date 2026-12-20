@@ -185,14 +185,14 @@ adb uninstall com.arrizolink.headunit
 
 ```bash
 # 编译车机端 Debug APK + 运行全部单元测试 + Lint 检查
-./gradlew :protocol:test :headunit:assembleDebug :headunit:testDebugUnitTest :headunit:lintDebug
+./gradlew :headunit:assembleDebug :headunit:testDebugUnitTest :headunit:lintDebug
 ```
 
 Windows PowerShell：
 
 ```powershell
 $env:JAVA_HOME = "<你的 JDK 21 路径>"
-.\gradlew.bat :protocol:test :headunit:assembleDebug :headunit:testDebugUnitTest :headunit:lintDebug
+.\gradlew.bat :headunit:assembleDebug :headunit:testDebugUnitTest :headunit:lintDebug
 ```
 
 编译产物位于：`headunit/build/outputs/apk/debug/headunit-debug.apk`（纯 Kotlin + 原生 XML，无 C/C++ native 库，全 ABI 兼容）。
@@ -201,10 +201,17 @@ $env:JAVA_HOME = "<你的 JDK 21 路径>"
 
 ## 七、仓库结构与技术文档
 
-仓库包含 3 个 Gradle 模块：
-- **`headunit`（`com.arrizolink.headunit`，当前主力 `0.4.0-carlife`）**：车机端原生无线 CarLife 接收器（含 7 通道协议、RSA 预热与 AES 加密、H.264 硬解直出、CarAudioService 焦点音频、方向盘按键、开机自启与悬浮入口）。
-- **`protocol`**：共享 H.264 Annex-B 帧拆分、帧队列与网络工具模块。
-- **`mobile`（`com.arrizolink.mobile`，历史 P03 方案 A 保留）**：早期自研双端 TLS 1.3 + `MediaProjection` 投屏手机端原型（已完成 360p–1080p 实机验证，当前主力路线已切换为无需手机端额外 App 的 CarLife 原生车联方案）。
+仓库已精简为**单一车机端 Android 模块（`:headunit`）**，彻底移除早期无用的手机端与独立协议模块，代码简洁易读（全量仅 12 个 Kotlin 核心文件）：
+
+- **`headunit`（`com.arrizolink.headunit`，`0.4.1-carlife-mic`）**：
+  - `MainActivity.kt`：纯净满屏 CarLife 承接页（`1920×720` / `1728×720` 避让小奇、设置与日志弹窗、本地 1.5 秒顶棚麦自测）
+  - `CarLifeProtocol.kt`：百度 CarLife 4.1 帧编解码、精简 Protobuf、RSA-2048 后台预热与 AES-ECB 加解密
+  - `CarLifeHeadunitReceiver.kt`：7 通道 TCP 无线客户端、自动轮询、反向触控、方向盘硬按键转发与日夜主题同步
+  - `HeadunitVideoDecoder.kt` + `VideoStreamSupport.kt`：H.264 Annex-B 拆分、有界帧队列与 `MediaCodec` 硬解直出 `SurfaceView`
+  - `CarLifeAudioPlayer.kt`：双路 PCM 播放（媒体 `9240` / 导航与语音 `9241`&`9242`）与 Android Automotive `CarAudioService` 音频焦点管理
+  - `CarLifeVoiceRecorder.kt`：实验性车机顶棚麦克风 16kHz 按需短时收音与防干扰安全保护
+  - `CarLifeEntryService.kt` + `BootCompletedReceiver.kt` + `CarLifeSessionHolder.kt`：开机自启、热点后台自动直连、方向盘广播监听与可拖动边缘悬浮入口
+  - `HeadunitNetworkHelper.kt` + `AppLog.kt`：热点网关探测、局域网绑定与轻量内存日志
 
 ### 详细工程文档索引
 - [开发规范与安全红线（GEMINI.md）](GEMINI.md)

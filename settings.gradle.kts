@@ -21,6 +21,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ArrizoLink"
-include(":protocol")
-include(":mobile")
 include(":headunit")

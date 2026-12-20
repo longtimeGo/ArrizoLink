@@ -119,4 +119,24 @@ class CarLifeProtocolTest {
         assertEquals(CarLifeProtocol.VR_MIC_DATA, decodedVr.kind)
         assertArrayEquals(pcmSample, decodedVr.payload)
     }
+
+    @Test
+    fun h264AnnexBSplitAndBoundedQueueCongestionRecovery() {
+        val sps = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1F)
+        val pps = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x68, 0xCE.toByte(), 0x3C, 0x80.toByte())
+        val (parsedSps, parsedPps) = H264AnnexBHelper.splitSpsPps(sps + pps)
+        assertArrayEquals(sps, parsedSps)
+        assertArrayEquals(pps, parsedPps)
+
+        val q = BoundedVideoFrameQueue(maxFrames = 2, maxBytes = 1024)
+        q.offer(VideoFramePacket(1, DataFrameType.VIDEO_CONFIG_DATA, 1, 0L, sps + pps))
+        q.offer(VideoFramePacket(1, DataFrameType.VIDEO_FRAME_IDR, 2, 100L, byteArrayOf(0, 0, 0, 1, 0x65)))
+        // 触发拥塞丢帧，保留配置帧并进入等待下一个 IDR 状态
+        val dropped = q.offer(VideoFramePacket(1, DataFrameType.VIDEO_FRAME_DELTA, 3, 200L, byteArrayOf(0, 0, 0, 1, 0x41)))
+        assertTrue(dropped)
+        assertTrue(q.totalDropped() >= 2L)
+        // 新 IDR 到达后恢复入队
+        q.offer(VideoFramePacket(1, DataFrameType.VIDEO_FRAME_IDR, 4, 300L, byteArrayOf(0, 0, 0, 1, 0x65)))
+        assertEquals(2, q.size())
+    }
 }

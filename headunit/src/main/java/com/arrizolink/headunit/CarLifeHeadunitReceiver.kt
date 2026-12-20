@@ -5,10 +5,6 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.SystemClock
 import android.view.Surface
-import com.arrizolink.protocol.DataFrameType
-import com.arrizolink.protocol.H264AnnexBHelper
-import com.arrizolink.protocol.VideoFramePacket
-import com.arrizolink.protocol.VideoStreamConfig
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress

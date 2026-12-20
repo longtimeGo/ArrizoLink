@@ -5,7 +5,6 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
-import com.arrizolink.protocol.WifiBandUtils
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -105,13 +104,29 @@ object HeadunitNetworkHelper {
         return HeadunitNetworkSnapshot(
             wifiEnabled = wifiEnabled,
             wifiStateText = wifiStateText,
-            currentBandText = if (freqMhz > 0) WifiBandUtils.formatFreqAndChannel(freqMhz) else "未连接热点",
+            currentBandText = if (freqMhz > 0) formatFreqAndChannel(freqMhz) else "未连接热点",
             linkSpeedMbps = linkSpeedMbps,
             rssiDbm = rssiDbm,
             localIpv4 = localIp,
             gatewayIp = findWifiGatewayIp(context),
             preferredLanNetwork = preferredLan
         )
+    }
+
+    private fun formatFreqAndChannel(freqMhz: Int): String {
+        val band = when (freqMhz) {
+            in 2412..2484 -> "2.4GHz"
+            in 5150..5895 -> "5GHz"
+            in 5925..7125 -> "6GHz"
+            else -> "未知频段"
+        }
+        val channel = when {
+            freqMhz == 2484 -> 14
+            freqMhz in 2412..2472 && (freqMhz - 2407) % 5 == 0 -> (freqMhz - 2407) / 5
+            freqMhz in 5180..5885 && (freqMhz - 5000) % 5 == 0 -> (freqMhz - 5000) / 5
+            else -> null
+        }
+        return if (channel != null) "$band / CH$channel" else "$band / ${freqMhz}MHz"
     }
 
     /**

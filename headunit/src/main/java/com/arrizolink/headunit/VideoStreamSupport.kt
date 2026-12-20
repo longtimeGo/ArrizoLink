@@ -1,36 +1,12 @@
-package com.arrizolink.protocol
-
-import org.json.JSONObject
-import java.io.ByteArrayOutputStream
+package com.arrizolink.headunit
 
 /**
- * P03 H.264 投屏画质档位配置（默认 720p，1080p 标注为实验档位）。
+ * 车机端 H.264 视频帧类型标识（与 CarLife 视频解码管线解耦）。
  */
-enum class VideoPreset(
-    val id: String,
-    val label: String,
-    val maxShortEdge: Int,
-    val maxLongEdge: Int,
-    val fps: Int,
-    val bitrateBps: Int
-) {
-    P360("360p", "360p · 20FPS · 1Mbps", 360, 640, 20, 1_000_000),
-    P480("480p", "480p · 30FPS · 2Mbps", 480, 854, 30, 2_000_000),
-    P720("720p", "720p · 30FPS · 3.5Mbps (默认)", 720, 1280, 30, 3_500_000),
-    P1080("1080p", "1080p · 30FPS · 6Mbps (实验)", 1080, 1920, 30, 6_000_000);
-
-    companion object {
-        fun fromId(id: String?): VideoPreset = entries.firstOrNull { it.id == id } ?: P720
-    }
-}
-
-enum class VideoSessionState(val displayName: String) {
-    IDLE("等待投屏"),
-    STARTING("正在启动投屏"),
-    STREAMING("正在播放"),
-    PAUSED("已暂停/手机息屏"),
-    STOPPING("正在停止"),
-    ERROR("视频异常")
+object DataFrameType {
+    const val VIDEO_CONFIG_DATA = 1
+    const val VIDEO_FRAME_IDR = 2
+    const val VIDEO_FRAME_DELTA = 3
 }
 
 data class VideoStreamConfig(
@@ -42,31 +18,7 @@ data class VideoStreamConfig(
     val codecMime: String = "video/avc",
     val format: String = "ANNEX_B",
     val encoderName: String = ""
-) {
-    fun toJson(): JSONObject = JSONObject().apply {
-        put("streamId", streamId)
-        put("width", width)
-        put("height", height)
-        put("fps", fps)
-        put("bitrateBps", bitrateBps)
-        put("codecMime", codecMime)
-        put("format", format)
-        put("encoderName", encoderName)
-    }
-
-    companion object {
-        fun fromJson(obj: JSONObject): VideoStreamConfig = VideoStreamConfig(
-            streamId = obj.optInt("streamId", 1),
-            width = obj.optInt("width", 1280),
-            height = obj.optInt("height", 720),
-            fps = obj.optInt("fps", 30),
-            bitrateBps = obj.optInt("bitrateBps", 3_500_000),
-            codecMime = obj.optString("codecMime", "video/avc"),
-            format = obj.optString("format", "ANNEX_B"),
-            encoderName = obj.optString("encoderName", "")
-        )
-    }
-}
+)
 
 data class VideoFramePacket(
     val streamId: Int,
@@ -81,37 +33,7 @@ data class VideoFramePacket(
 }
 
 /**
- * 保持手机原始宽高比并按宏块（默认 16 像素）对齐计算编码分辨率，绝不强制拉伸为 16:9。
- */
-object VideoSizeCalculator {
-
-    fun computeAlignedSize(
-        sourceWidth: Int,
-        sourceHeight: Int,
-        preset: VideoPreset,
-        alignment: Int = 16
-    ): Pair<Int, Int> {
-        val safeW = sourceWidth.coerceAtLeast(alignment)
-        val safeH = sourceHeight.coerceAtLeast(alignment)
-        val isLandscape = safeW >= safeH
-        val targetMaxW = if (isLandscape) preset.maxLongEdge else preset.maxShortEdge
-        val targetMaxH = if (isLandscape) preset.maxShortEdge else preset.maxLongEdge
-
-        val scale = minOf(
-            1.0,
-            targetMaxW.toDouble() / safeW.toDouble(),
-            targetMaxH.toDouble() / safeH.toDouble()
-        )
-        val rawW = (safeW * scale).toInt().coerceAtLeast(alignment)
-        val rawH = (safeH * scale).toInt().coerceAtLeast(alignment)
-        val alignedW = ((rawW + alignment / 2) / alignment * alignment).coerceAtLeast(alignment)
-        val alignedH = ((rawH + alignment / 2) / alignment * alignment).coerceAtLeast(alignment)
-        return alignedW to alignedH
-    }
-}
-
-/**
- * H.264 Annex-B 辅助工具：确保 00 00 00 01 起始码一致，并拆分 SPS (NAL 7) 与 PPS (NAL 8) 供解码器 csd-0 / csd-1 使用。
+ * H.264 Annex-B 辅助工具：拆分 NAL 单元并提取 SPS (NAL 7) 与 PPS (NAL 8) 供解码器 csd-0 / csd-1 使用。
  */
 object H264AnnexBHelper {
 
@@ -172,23 +94,11 @@ object H264AnnexBHelper {
         }
         return -1
     }
-
-    fun ensureAnnexBStartCode(raw: ByteArray): ByteArray {
-        if (raw.size >= 4 && raw[0] == 0.toByte() && raw[1] == 0.toByte() &&
-            ((raw[2] == 0.toByte() && raw[3] == 1.toByte()) || raw[2] == 1.toByte())
-        ) {
-            return raw
-        }
-        val out = ByteArrayOutputStream(raw.size + 4)
-        out.write(byteArrayOf(0x00, 0x00, 0x00, 0x01))
-        out.write(raw)
-        return out.toByteArray()
-    }
 }
 
 /**
  * 面向 H.264 帧间依赖的有界视频帧队列（限制最大帧数与最大内存字节数）：
- * - 队列拥塞时不会随意丢弃单个 P 帧导致持续花屏，而是整批清理过期非配置帧并标记需要新关键帧（waitingForKeyFrame）。
+ * - 队列拥塞时不会随意丢弃单个 P 帧导致花屏，而是整批清理过期非配置帧并等待下一个 IDR 关键帧；
  * - 始终保留最新 SPS/PPS 配置帧。
  */
 class BoundedVideoFrameQueue(
@@ -203,15 +113,11 @@ class BoundedVideoFrameQueue(
     private var waitingForKeyFrame = false
     private var closed = false
 
-    /**
-     * 入队视频帧。返回 true 表示触发了拥塞丢帧，调用方应请求新的 IDR 关键帧。
-     */
     fun offer(packet: VideoFramePacket): Boolean {
         synchronized(lock) {
             if (closed) return false
             if (packet.isConfig) {
                 latestConfig = packet
-                // 配置帧始终保留，优先移除旧的同流配置帧
                 val it = queue.iterator()
                 while (it.hasNext()) {
                     val old = it.next()
@@ -236,7 +142,6 @@ class BoundedVideoFrameQueue(
 
             var triggeredDrop = false
             if (queue.size >= maxFrames || totalBytes + packet.data.size > maxBytes) {
-                // 拥塞时清理全部旧媒体帧（保留 SPS/PPS 配置帧），避免单丢 P 帧引起花屏
                 val it = queue.iterator()
                 while (it.hasNext()) {
                     val old = it.next()
@@ -300,24 +205,7 @@ class BoundedVideoFrameQueue(
         }
     }
 
-    fun reopen() {
-        synchronized(lock) {
-            closed = false
-            queue.clear()
-            latestConfig = null
-            totalBytes = 0
-            waitingForKeyFrame = false
-            droppedCount = 0L
-        }
-    }
+    fun size(): Int = synchronized(lock) { queue.size }
 
-    fun latestConfigPacket(): VideoFramePacket? = synchronized(lock) { latestConfig }
-
-    fun size(): Int = depth()
-
-    fun totalDropped(): Long = droppedCount()
-
-    fun depth(): Int = synchronized(lock) { queue.size }
-
-    fun droppedCount(): Long = synchronized(lock) { droppedCount }
+    fun totalDropped(): Long = synchronized(lock) { droppedCount }
 }

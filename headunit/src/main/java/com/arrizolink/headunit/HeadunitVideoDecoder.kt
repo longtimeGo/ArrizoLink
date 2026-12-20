@@ -6,11 +6,6 @@ import android.media.MediaFormat
 import android.os.Build
 import android.os.SystemClock
 import android.view.Surface
-import com.arrizolink.protocol.BoundedVideoFrameQueue
-import com.arrizolink.protocol.DataFrameType
-import com.arrizolink.protocol.H264AnnexBHelper
-import com.arrizolink.protocol.VideoFramePacket
-import com.arrizolink.protocol.VideoStreamConfig
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong

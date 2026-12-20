@@ -53,6 +53,7 @@ class CarLifeEntryService : Service() {
     private var mediaSession: MediaSession? = null
     private var swcReceiverRegistered = false
     private var callLongPressHandled = false
+    private var voiceLongPressHandled = false
 
     /**
      * 监听奇瑞车机方向盘实体按键广播（com.saic.keyevent.hardkey.report）：
@@ -102,6 +103,18 @@ class CarLifeEntryService : Service() {
                 KeyEvent.KEYCODE_ENDCALL -> {
                     if (!isDown) {
                         receiver.sendHardKey(CarLifeProtocol.HARD_KEY_PHONE_END, "挂断电话")
+                    }
+                }
+                KEYCODE_CHERY_VOICE -> {
+                    // 仅在 CarLife 已连接时响应短按唤醒小V，长按留给原厂蓝牙配对；未连 CarLife（如使用 Apple CarPlay）完全不介入
+                    if (isDown && isLongPress) {
+                        voiceLongPressHandled = true
+                    } else if (!isDown) {
+                        if (voiceLongPressHandled) {
+                            voiceLongPressHandled = false
+                        } else if (!isLongPress) {
+                            receiver.triggerVoiceAssistant()
+                        }
                     }
                 }
             }
@@ -516,6 +529,7 @@ class CarLifeEntryService : Service() {
         private const val EXTRA_HARDKEY_KEYCODE = "android.intent.extra.hardkey.keycode"
         private const val EXTRA_HARDKEY_DOWN = "android.intent.extra.hardkey.down"
         private const val EXTRA_HARDKEY_LONGPRESS = "android.intent.extra.hardkey.longpress"
+        private const val KEYCODE_CHERY_VOICE = 290
 
         fun startOrUpdate(context: Context, action: String = ACTION_REFRESH_CONFIG) {
             val intent = Intent(context.applicationContext, CarLifeEntryService::class.java).apply {
